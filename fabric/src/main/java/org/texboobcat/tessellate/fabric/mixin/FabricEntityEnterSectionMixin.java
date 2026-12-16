@@ -5,7 +5,6 @@ import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.RegionWorkers;
@@ -22,7 +21,7 @@ public abstract class FabricEntityEnterSectionMixin {
     private void tessellate$deferSectionEvent(EntityEvent.EnterSection event, Entity entity,
             int sectionX, int sectionY, int sectionZ, int previousX, int previousY,
             int previousZ) {
-        if (Config.asyncRegionLoops && RegionWorkers.isWorkerThread()) {
+        if (RegionWorkers.isWorkerThread()) {
             DeferredMainThreadWork.defer(MainThreadBoundaries.Boundary.ENTITY_LIFECYCLE,
                 () -> event.enterSection(entity, sectionX, sectionY, sectionZ,
                     previousX, previousY, previousZ));

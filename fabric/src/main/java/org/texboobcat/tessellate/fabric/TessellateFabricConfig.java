@@ -1,23 +1,38 @@
 package org.texboobcat.tessellate.fabric;
 
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import com.electronwill.nightconfig.core.io.ParsingException;
+import com.mojang.logging.LogUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.resources.ResourceLocation;
+import org.slf4j.Logger;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 
 public final class TessellateFabricConfig {
 
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "tessellate-common.toml";
 
     private TessellateFabricConfig() {
     }
 
     public static void load() {
-        try (CommentedFileConfig file = CommentedFileConfig.builder(
-                FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME))
+        Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
+        try (CommentedFileConfig file = CommentedFileConfig.builder(path)
                 .sync().preserveInsertionOrder().build()) {
-            file.load();
+            try {
+                file.load();
+            } catch (ParsingException malformed) {
+                // Match NeoForge: keep the broken file for the admin and continue on defaults
+                // rather than failing mod initialization.
+                file.clear();
+                backUpMalformed(path, malformed);
+            }
             org.texboobcat.tessellate.Config.apply(read(file));
             org.texboobcat.tessellate.Config.configureCompatibility(
                 strings(file, "compatibility.forceSerialMods", List.of()),
@@ -34,12 +49,24 @@ public final class TessellateFabricConfig {
         }
     }
 
+    private static void backUpMalformed(Path path, ParsingException malformed) {
+        Path backup = path.resolveSibling(FILE_NAME + ".bak");
+        try {
+            Files.move(path, backup, StandardCopyOption.REPLACE_EXISTING);
+            LOGGER.warn("tessellate: {} could not be parsed ({}); moved it to {} and "
+                + "regenerated defaults", FILE_NAME, malformed.getMessage(), backup.getFileName());
+        } catch (IOException moveFailure) {
+            LOGGER.warn("tessellate: {} could not be parsed ({}) and could not be backed up; "
+                + "using defaults", FILE_NAME, malformed.getMessage(), moveFailure);
+        }
+    }
+
     static org.texboobcat.tessellate.Config.Values read(
             com.electronwill.nightconfig.core.Config config) {
         return new org.texboobcat.tessellate.Config.Values(
             bool(config, "regions.enabled", true),
             integer(config, "regions.sectionShift", 2, 0, 8),
-            integer(config, "regions.mergeRadius", 2, 1, 16),
+            integer(config, "regions.mergeRadius", 2, 2, 16),
             integer(config, "regions.verifyIntervalTicks", 200, 0, 24000),
             bool(config, "regions.scopedEntityTicking", true),
             bool(config, "regions.scopedBlockEntityTicking", true),
@@ -61,9 +88,11 @@ public final class TessellateFabricConfig {
             bool(config, "compatibility.serializeEntityTicks", false),
             strings(config, "compatibility.mainThreadEntities",
                 org.texboobcat.tessellate.Config.DEFAULT_MAIN_THREAD_ENTITIES),
+            strings(config, "compatibility.mainThreadBlockEntities", List.of()),
             bool(config, "guard.diagnoseEntitySectionRaces", false),
             bool(config, "guard.strict", false),
-            bool(config, "guard.logRegionChanges", false));
+            bool(config, "guard.logRegionChanges", false),
+            bool(config, "guard.devMode", Boolean.getBoolean("fabric.development")));
     }
 
     private static boolean bool(com.electronwill.nightconfig.core.Config config, String path,

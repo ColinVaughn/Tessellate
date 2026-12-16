@@ -69,4 +69,43 @@ class RegionTest {
         assertEquals("tessellate-region-7", r.lastThreadName());
         assertEquals(7, r.lastWorkerIndex());
     }
+
+    @Test
+    void unthrottledRegionRunsEverything() {
+        Region r = new Region(1, 2);
+        r.advanceSlice();
+        assertEquals(-1, r.currentSlice());
+    }
+
+    @Test
+    void everySliceRunsEvenWhenSkippedOnAlternateTicks() {
+        Region r = new Region(1, 2);
+        int divisor = 4;
+        r.setTickDivisor(divisor);
+        java.util.Set<Integer> ran = new java.util.HashSet<>();
+        // An overrunning async region: dispatched on even ticks, still busy and skipped on odd.
+        // Keyed to the server tick, half of the slices would never run.
+        for (int tick = 0; tick < divisor * 4; tick++) {
+            r.advanceSlice();
+            if (tick % 2 == 0) {
+                ran.add(r.currentSlice());
+            } else {
+                r.markSkipped();
+            }
+        }
+        assertEquals(java.util.Set.of(0, 1, 2, 3), ran);
+    }
+
+    @Test
+    void skippedSliceRunsOnTheNextDispatch() {
+        Region r = new Region(1, 2);
+        r.setTickDivisor(8);
+        r.advanceSlice();
+        int owed = r.currentSlice();
+        r.markSkipped();
+        r.advanceSlice();
+        assertEquals(owed, r.currentSlice());
+        r.advanceSlice();
+        assertEquals((owed + 1) % 8, r.currentSlice());
+    }
 }

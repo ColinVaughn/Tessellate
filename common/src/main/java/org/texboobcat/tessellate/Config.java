@@ -1,6 +1,6 @@
 package org.texboobcat.tessellate;
 
-import org.texboobcat.tessellate.api.TessellateApiInternal;
+import org.texboobcat.tessellate.region.MainThreadTypes;
 
 import java.util.List;
 import java.util.Objects;
@@ -23,14 +23,15 @@ public final class Config {
             + "tessellate_compatibility_reports";
     public static final String DEFAULT_COMPATIBILITY_RULES_API_KEY =
         "sb_publishable_9rG9js2JGBznNNHWKVphpQ__IRClqQd";
-    private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
+    // Fabric mod IDs may contain '-'; NeoForge IDs never do, so one pattern covers both loaders.
+    private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
 
     private static final Values DEFAULTS = new Values(
         true, 2, 2, 200,
         true, true, true, true,
         true, 25.0, 45.0, 2.0, 16,
         true, false, true, true, true, true,
-        0, true, false, DEFAULT_MAIN_THREAD_ENTITIES, false, false, false);
+        0, true, false, DEFAULT_MAIN_THREAD_ENTITIES, List.of(), false, false, false, false);
 
     public static boolean regionsEnabled;
     public static int sectionShift;
@@ -55,9 +56,11 @@ public final class Config {
     public static boolean threadLocalRandom;
     public static boolean serializeEntityTicks;
     public static List<String> mainThreadEntities;
+    public static List<String> mainThreadBlockEntities;
     public static boolean diagnoseEntitySectionRaces;
     public static boolean strictGuard;
     public static boolean logRegionChanges;
+    public static boolean devMode;
     public static List<String> forceSerialMods;
     public static String compatibilityReportEndpoint;
     public static String compatibilityReportApiKey;
@@ -126,10 +129,13 @@ public final class Config {
         threadLocalRandom = values.threadLocalRandom();
         serializeEntityTicks = values.serializeEntityTicks();
         mainThreadEntities = List.copyOf(values.mainThreadEntities());
-        TessellateApiInternal.configureMainThreadEntities(mainThreadEntities);
+        MainThreadTypes.configureEntities(mainThreadEntities);
+        mainThreadBlockEntities = List.copyOf(values.mainThreadBlockEntities());
+        MainThreadTypes.configureBlockEntities(mainThreadBlockEntities);
         diagnoseEntitySectionRaces = values.diagnoseEntitySectionRaces();
         strictGuard = values.strictGuard();
         logRegionChanges = values.logRegionChanges();
+        devMode = values.devMode();
     }
 
     public record Values(boolean regionsEnabled, int sectionShift, int mergeRadius,
@@ -143,8 +149,8 @@ public final class Config {
                          boolean parallelNaturalSpawning, boolean asyncRegionLoops,
                          int workerThreads, boolean threadLocalRandom,
                          boolean serializeEntityTicks,
-                         List<String> mainThreadEntities,
+                         List<String> mainThreadEntities, List<String> mainThreadBlockEntities,
                          boolean diagnoseEntitySectionRaces, boolean strictGuard,
-                         boolean logRegionChanges) {
+                         boolean logRegionChanges, boolean devMode) {
     }
 }

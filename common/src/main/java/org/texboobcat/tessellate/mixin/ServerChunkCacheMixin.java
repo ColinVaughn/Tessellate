@@ -331,7 +331,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             if (!index.regionIdle(region.id())) {
                 continue;
             }
-            int slice = region.sliceOn(index.serverTick());
+            int slice = region.currentSlice();
             List<LevelChunk> chunks = tessellate$spawnChunks(
                 regional.getOrDefault(region.id(), List.of()), region, slice, eligibleChunks);
             if (chunks.isEmpty()) {
@@ -425,8 +425,10 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             NaturalSpawner.SpawnState spawnState, LongSet eligibleChunks,
             long inhabitedDelta, int randomTickSpeed, boolean periodicSpawnTick,
             boolean spawnMobs) {
+        // These regions' chunks tick on this thread now; a still-running async task must finish.
+        RegionWorkers.awaitAsyncTasks();
         for (Region region : index.regionizer().regions()) {
-            int slice = region.sliceOn(index.serverTick());
+            int slice = region.currentSlice();
             LevelRegionIndex.RegionRun run = new LevelRegionIndex.RegionRun(region,
                 Math.max(1, region.tickDivisor()), slice);
             tessellate$tickChunkList(regional.getOrDefault(region.id(), List.of()), run, spawnState,

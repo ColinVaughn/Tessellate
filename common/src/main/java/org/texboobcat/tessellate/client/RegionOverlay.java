@@ -31,11 +31,17 @@ public final class RegionOverlay {
     private static final double WORLD_RADIUS = 512.0;
     private static final int PANEL_WIDTH = 184;
     private static final int PANEL_HEIGHT = 124;
-    private static final long STALE_NANOS = 2_000_000_000L;
+    // Generous because packets are paced by server ticks, which slow down on exactly the servers
+    // being diagnosed; an explicit disabled payload or disconnect clears the overlay at once.
+    private static final long STALE_NANOS = 10_000_000_000L;
 
     private static State state = State.disabled();
 
     private RegionOverlay() {
+    }
+
+    public static void clear() {
+        state = State.disabled();
     }
 
     public static void accept(RegionVisualizationPayload payload) {
@@ -130,7 +136,10 @@ public final class RegionOverlay {
         int mapHeight = 72;
         graphics.fill(mapLeft, mapTop, mapLeft + mapWidth, mapTop + mapHeight, 0xB006090D);
         if (!payload.cells().isEmpty()) {
+            // Far-apart regions can need more room than the panel at the minimum scale of 1.
+            graphics.enableScissor(mapLeft, mapTop, mapLeft + mapWidth, mapTop + mapHeight);
             drawCells(graphics, payload, mapLeft, mapTop, mapWidth, mapHeight);
+            graphics.disableScissor();
         }
 
         graphics.drawString(minecraft.font,

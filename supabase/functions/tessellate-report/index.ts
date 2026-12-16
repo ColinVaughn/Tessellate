@@ -1,4 +1,5 @@
 const encoder = new TextEncoder();
+const MAX_REPORT_BYTES = 262144;
 
 function serviceKey(): string | undefined {
   const keys = Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -62,8 +63,12 @@ export async function handle(request: Request): Promise<Response> {
     return response(500, "ingestion_unavailable");
   }
 
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (declaredLength > MAX_REPORT_BYTES) {
+    return response(413, "report_too_large");
+  }
   const body = await request.text();
-  if (encoder.encode(body).byteLength > 262144) {
+  if (encoder.encode(body).byteLength > MAX_REPORT_BYTES) {
     return response(413, "report_too_large");
   }
 

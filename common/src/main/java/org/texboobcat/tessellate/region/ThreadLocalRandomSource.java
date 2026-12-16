@@ -27,9 +27,12 @@ public final class ThreadLocalRandomSource implements RandomSource {
 
     private final ThreadLocal<RandomSource> delegate =
         ThreadLocal.withInitial(RandomSource::createNewThreadLocalInstance);
+    // The server thread builds the level and makes most draws; it skips the ThreadLocal lookup.
+    private final Thread owner = Thread.currentThread();
+    private final RandomSource ownerRandom = this.delegate.get();
 
     private RandomSource get() {
-        return this.delegate.get();
+        return Thread.currentThread() == this.owner ? this.ownerRandom : this.delegate.get();
     }
 
     @Override

@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RegionizerTest {
 
-    // Records lifecycle events so tests can assert on them.
     static final class Recorder implements RegionizerListener {
         final List<String> events = new ArrayList<>();
 
@@ -178,5 +177,49 @@ class RegionizerTest {
         for (long section : only.sections()) {
             assertSame(only, r.regionForSection(section));
         }
+    }
+
+    @Test
+    void otherThreadsSeeTopologyPublishedByUpdate() throws Exception {
+        Regionizer r = regionizer(new Recorder());
+        r.queueAddChunk(0, 0);
+        r.update();
+        Region first = r.regionForChunk(0, 0);
+        assertNotNull(first);
+
+        Region[] seen = new Region[1];
+        Thread reader = new Thread(() -> seen[0] = r.regionForChunk(0, 0));
+        reader.start();
+        reader.join();
+        assertSame(first, seen[0]);
+    }
+
+    @Test
+    void listenerCallbacksSeeTheTopologyBeingApplied() {
+        List<Boolean> splitOffOwnTheirSections = new ArrayList<>();
+        Regionizer[] holder = new Regionizer[1];
+        RegionizerListener listener = new RegionizerListener() {
+            @Override
+            public void onRegionSplit(Region original, List<Region> splitOff) {
+                for (Region fresh : splitOff) {
+                    for (long section : fresh.sections()) {
+                        splitOffOwnTheirSections.add(holder[0].regionForSection(section) == fresh);
+                    }
+                }
+            }
+        };
+        Regionizer r = new Regionizer(2, 2, listener);
+        holder[0] = r;
+        r.queueAddChunk(0, 0);   // section 0,0
+        r.queueAddChunk(8, 0);   // section 2,0 bridges the gap
+        r.queueAddChunk(16, 0);  // section 4,0
+        r.update();
+        assertEquals(1, r.regionCount());
+
+        r.queueRemoveChunk(8, 0);
+        r.update();
+        assertEquals(2, r.regionCount());
+        assertTrue(!splitOffOwnTheirSections.isEmpty());
+        assertTrue(splitOffOwnTheirSections.stream().allMatch(Boolean::booleanValue));
     }
 }

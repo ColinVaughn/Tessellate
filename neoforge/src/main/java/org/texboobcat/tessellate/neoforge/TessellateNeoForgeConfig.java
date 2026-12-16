@@ -1,14 +1,14 @@
 package org.texboobcat.tessellate.neoforge;
 
+import com.mojang.logging.LogUtils;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.ModConfigSpec;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import org.slf4j.Logger;
 import org.texboobcat.tessellate.Config;
 
-// Config for regional ticking.
-//
-// onLoad is registered explicitly on the mod event bus from the mod constructor rather
-// than through @EventBusSubscriber, whose Bus enum is deprecated for removal in
-// NeoForge 21.1.
+// onLoad is registered from the mod constructor rather than via @EventBusSubscriber, whose Bus
+// enum is deprecated for removal in NeoForge 21.1.
 public final class TessellateNeoForgeConfig {
 
     private TessellateNeoForgeConfig() {
@@ -33,7 +33,7 @@ public final class TessellateNeoForgeConfig {
             "Two distinct regions are therefore always more than this many sections apart,",
             "which is the buffer that makes cross-region reads safe.",
             "With sectionShift 2 and mergeRadius 2 the guaranteed buffer is 128 blocks.")
-        .defineInRange("regions.mergeRadius", 2, 1, 16);
+        .defineInRange("regions.mergeRadius", 2, 2, 16);
 
     private static final ModConfigSpec.IntValue VERIFY_INTERVAL = BUILDER
         .comment(
@@ -223,6 +223,16 @@ public final class TessellateNeoForgeConfig {
                 && net.minecraft.resources.ResourceLocation.tryParse(string) != null);
 
     private static final ModConfigSpec.ConfigValue<java.util.List<? extends String>>
+            MAIN_THREAD_BLOCK_ENTITIES = BUILDER
+        .comment(
+            "Block entity type IDs that must tick on the main thread for compatibility with mods",
+            "that have not adopted Tessellate's API. Example: examplemod:machine")
+        .defineListAllowEmpty("compatibility.mainThreadBlockEntities", java.util.List.of(),
+            () -> "minecraft:hopper",
+            value -> value instanceof String string
+                && net.minecraft.resources.ResourceLocation.tryParse(string) != null);
+
+    private static final ModConfigSpec.ConfigValue<java.util.List<? extends String>>
             FORCE_SERIAL_MODS = BUILDER
         .comment(
             "Mod IDs that force serial region ticking when loaded.",
@@ -262,22 +272,60 @@ public final class TessellateNeoForgeConfig {
 
     private static final ModConfigSpec.BooleanValue STRICT_GUARD = BUILDER
         .comment(
-            "Ownership violations throw instead of being logged. Use in development and gametests.",
-            "Production should leave this false so a violation degrades to serial ticking",
-            "rather than crashing the server.")
+            "The ownership checks Tessellate runs (entity-storage cell writes when",
+            "regions.assertShardOwnership is on, main-thread access to a cell a region is ticking)",
+            "throw instead of being logged. To check a mod you are developing, use guard.devMode.",
+            "Production should leave this false so a violation degrades to serial ticking.")
         .define("guard.strict", false);
 
     private static final ModConfigSpec.BooleanValue LOG_REGION_CHANGES = BUILDER
         .comment("Log every region create/merge/split/destroy. Very noisy; development only.")
         .define("guard.logRegionChanges", false);
 
+    private static final ModConfigSpec.BooleanValue DEV_MODE = BUILDER
+        .comment(
+            "Developer mode, for mod authors testing against Tessellate. A region worker writing a",
+            "block in another region's chunk throws with the call site, serial fallbacks log their",
+            "call stack, compatibility reports are not uploaded and /tessellate fallback reset",
+            "re-enables parallel ticking without a restart. Defaults on in a development environment.")
+        .define("guard.devMode", !net.neoforged.fml.loading.FMLEnvironment.production);
+
     public static final ModConfigSpec SPEC = BUILDER.build();
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    // Set when the file changed while a server was running; applied when the next one starts.
+    private static volatile boolean pendingReload;
 
     public static void onLoad(final ModConfigEvent event) {
         // ModConfigEvent fires for every mod's config, not just ours.
-        if (event.getConfig().getSpec() != SPEC) {
+        if (event.getConfig().getSpec() != SPEC || event instanceof ModConfigEvent.Unloading) {
             return;
         }
+        // Reloading fires from FML's file-watcher thread. Applying it mid-session would rewrite
+        // Config while workers run and still miss startup-only settings (sectionShift,
+        // mergeRadius, workerThreads), so it waits for the next server start, as on Fabric.
+        if (event instanceof ModConfigEvent.Reloading
+            && ServerLifecycleHooks.getCurrentServer() != null) {
+            pendingReload = true;
+            LOGGER.warn("tessellate: tessellate-common.toml changed while a server is running; "
+                + "the new values apply when the server next starts");
+            return;
+        }
+        pendingReload = false;
+        apply();
+    }
+
+    public static void applyPendingReload() {
+        if (pendingReload) {
+            pendingReload = false;
+            apply();
+            LOGGER.info("tessellate: applied tessellate-common.toml changes made during the last "
+                + "session");
+        }
+    }
+
+    private static void apply() {
         Config.apply(new Config.Values(
             REGIONS_ENABLED.get(), SECTION_SHIFT.get(), MERGE_RADIUS.get(), VERIFY_INTERVAL.get(),
             SCOPED_ENTITY_TICKING.get(), SCOPED_BLOCK_ENTITY_TICKING.get(),
@@ -288,8 +336,9 @@ public final class TessellateNeoForgeConfig {
             PARALLEL_NATURAL_SPAWNING.get(), ASYNC_REGION_LOOPS.get(), WORKER_THREADS.get(),
             THREAD_LOCAL_RANDOM.get(), SERIALIZE_ENTITY_TICKS.get(),
             MAIN_THREAD_ENTITIES.get().stream().map(String::valueOf).toList(),
+            MAIN_THREAD_BLOCK_ENTITIES.get().stream().map(String::valueOf).toList(),
             DIAGNOSE_ENTITY_SECTION_RACES.get(), STRICT_GUARD.get(),
-            LOG_REGION_CHANGES.get()));
+            LOG_REGION_CHANGES.get(), DEV_MODE.get()));
         Config.configureCompatibility(
             FORCE_SERIAL_MODS.get().stream().map(String::valueOf).toList(),
             REPORT_ENDPOINT.get(), REPORT_API_KEY.get());

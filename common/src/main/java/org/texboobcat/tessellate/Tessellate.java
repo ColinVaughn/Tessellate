@@ -7,7 +7,7 @@ import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.platform.Platform;
 import dev.architectury.utils.Env;
 import org.slf4j.Logger;
-import org.texboobcat.tessellate.api.TessellateApiInternal;
+import org.texboobcat.tessellate.region.MainThreadTypes;
 import org.texboobcat.tessellate.command.TessellateCommand;
 import org.texboobcat.tessellate.network.TessellateNetwork;
 import org.texboobcat.tessellate.region.CompatibilityTicks;
@@ -15,13 +15,19 @@ import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
 
+import javax.annotation.Nullable;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 public final class Tessellate {
 
     public static final String MODID = "tessellate";
     private static final Logger LOGGER = LogUtils.getLogger();
     private static boolean initialized;
+    @Nullable
+    private static volatile CompletableFuture<CompatibilityReporter.RemoteRules> pendingRemoteRules;
 
     private Tessellate() {
     }
@@ -47,17 +53,25 @@ public final class Tessellate {
             TessellateCommand.tickVisualization(serverLevel);
         });
 
+        // Fetched while the world loads, then awaited before the first tick: the rules keep
+        // known-incompatible mods off the workers, so they cannot simply arrive late.
+        LifecycleEvent.SERVER_BEFORE_START.register(server ->
+            pendingRemoteRules = CompletableFuture.supplyAsync(
+                CompatibilityReporter::loadRemoteRules));
+
         LifecycleEvent.SERVER_STARTED.register(server -> {
             CompatibilityReporter.setServer(server);
             applyRemoteCompatibilityRules();
         });
 
         LifecycleEvent.SERVER_STOPPED.register(server -> {
+            pendingRemoteRules = null;
             CompatibilityReporter.setServer(null);
+            TessellateCommand.clearVisualizers();
             RegionWorkers.stop();
             RegionTracker.reset();
-            TessellateApiInternal.configureRemoteMainThreadEntities(java.util.List.of());
-            TessellateApiInternal.configureRemoteMainThreadBlockEntities(java.util.List.of());
+            MainThreadTypes.configureRemoteEntities(java.util.List.of());
+            MainThreadTypes.configureRemoteBlockEntities(java.util.List.of());
             CompatibilityTicks.configureRemoteEntitySerialization(false);
         });
 
@@ -65,10 +79,24 @@ public final class Tessellate {
             TessellateCommand.register(dispatcher));
     }
 
+    private static CompatibilityReporter.RemoteRules takeRemoteRules() {
+        CompletableFuture<CompatibilityReporter.RemoteRules> pending = pendingRemoteRules;
+        pendingRemoteRules = null;
+        if (pending == null) {
+            return CompatibilityReporter.loadRemoteRules();
+        }
+        try {
+            return pending.join();
+        } catch (CompletionException | CancellationException failure) {
+            LOGGER.warn("tessellate: could not load compatibility rules: {}", failure.toString());
+            return CompatibilityReporter.RemoteRules.none();
+        }
+    }
+
     private static void applyRemoteCompatibilityRules() {
-        var remoteRules = CompatibilityReporter.loadRemoteRules();
-        TessellateApiInternal.configureRemoteMainThreadEntities(remoteRules.mainThreadEntities());
-        TessellateApiInternal.configureRemoteMainThreadBlockEntities(
+        var remoteRules = takeRemoteRules();
+        MainThreadTypes.configureRemoteEntities(remoteRules.mainThreadEntities());
+        MainThreadTypes.configureRemoteBlockEntities(
             remoteRules.mainThreadBlockEntities());
         CompatibilityTicks.configureRemoteEntitySerialization(
             !remoteRules.serializeEntityTickMods().isEmpty());

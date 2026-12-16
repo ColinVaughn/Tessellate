@@ -4,11 +4,8 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 
-// A connected component of entity-ticking sections.
-//
-// A region records its sections, tick state, timing, and latest worker thread.
-//
-// Contains no Minecraft types.
+// A connected component of entity-ticking sections. Free of Minecraft types so it stays
+// unit-testable.
 public final class Region {
 
     private final int id;
@@ -21,21 +18,17 @@ public final class Region {
     private volatile int lastWorkerIndex = -1;
     private volatile String lastThreadName = "not run";
 
-    // Tick every divisor-th server tick. 1 means every tick.
-    //
-    // This is the isolation mechanism. A region whose work does not fit in the server's budget
-    // is ticked less often rather than being allowed to push the whole tick over 50 ms, so it runs
-    // in slow motion while every other region keeps its full rate. Set by RegionThrottle
-    // from measured cost, once per level tick, before any subsystem runs.
+    // Set by RegionThrottle for an over-budget region; see currentSlice().
     private volatile int tickDivisor = 1;
 
-    // Offset within the divisor cycle, so throttled regions do not all land on the same tick.
-    //
-    // Without it, several regions throttled to 1/4 would every fourth tick all fire together
-    // and reproduce the very spike the throttle exists to remove.
+    // Spreads throttled regions across the cycle; otherwise regions sharing a divisor would all
+    // fire on the same tick and recreate the spike the throttle removes.
     private volatile int phase;
 
-    // Cost estimate: scheduled/chunk/entity work plus block-entity work for one full tick.
+    // Counts dispatches rather than server ticks; see currentSlice().
+    private volatile long sliceCursor;
+    private boolean skippedThisTick;
+
     private volatile long costNanos;
 
     public Region(int id, int sectionShift) {
@@ -51,7 +44,7 @@ public final class Region {
         return this.sections.size();
     }
 
-    // Live, read-only view. The regionizer owns mutation.
+    // Live view: only the regionizer mutates it.
     public LongSet sections() {
         return this.sectionsView;
     }
@@ -88,7 +81,6 @@ public final class Region {
         return this.lastTickNanos;
     }
 
-    // Kept separate from the entity figure so the two costs stay distinguishable.
     public void recordBlockEntityTick(long nanos) {
         this.lastBlockEntityNanos = nanos;
     }
@@ -110,8 +102,6 @@ public final class Region {
         return this.lastWorkerIndex;
     }
 
-    // ---- throttling ---------------------------------------------------------------------------
-
     public int tickDivisor() {
         return this.tickDivisor;
     }
@@ -119,25 +109,33 @@ public final class Region {
     public void setTickDivisor(int divisor) {
         if (divisor != this.tickDivisor) {
             this.tickDivisor = divisor;
-            // Re-derive the phase from the id so regions with the same divisor spread across the
-            // cycle deterministically, rather than all firing on the same tick.
             this.phase = divisor <= 1 ? 0 : Math.floorMod(this.id * 2654435761L, divisor);
         }
     }
 
-    // Which slice of this region's work runs on this tick.
+    // -1 when unthrottled. A throttled region runs a 1/divisor share of its members every tick
+    // rather than all of them every divisor-th tick, spreading the cost evenly.
     //
-    // A throttled region ticks a 1/divisor share of its members every tick rather than
-    // all of them every divisor-th tick. Each member still advances at exactly
-    // 20/divisor TPS at the same slow rate, but the cost is spread evenly instead of
-    // arriving as one spike.
-    //
-    // Returns the slice index, or -1 when the region is unthrottled and everything runs
-    public int sliceOn(long serverTick) {
-        return this.tickDivisor <= 1 ? -1 : Math.floorMod(serverTick + this.phase, this.tickDivisor);
+    // Rotates on dispatches, not server ticks: keyed to the server tick, a region skipped on a
+    // regular pattern (every other tick with an even divisor) never ran some members at all.
+    public int currentSlice() {
+        return this.tickDivisor <= 1 ? -1 : Math.floorMod(this.sliceCursor + this.phase, this.tickDivisor);
     }
 
-    // Whether a member with this stable key belongs to the slice running on this tick.
+    // Main thread only.
+    public void markSkipped() {
+        this.skippedThisTick = true;
+    }
+
+    // Main thread only, once per level tick, before anything computes a slice for the tick.
+    public void advanceSlice() {
+        if (this.skippedThisTick) {
+            this.skippedThisTick = false;
+        } else {
+            this.sliceCursor++;
+        }
+    }
+
     public boolean memberInSlice(int memberKey, int slice) {
         return slice < 0 || Math.floorMod(memberKey, this.tickDivisor) == slice;
     }
@@ -146,15 +144,13 @@ public final class Region {
         return this.phase;
     }
 
-    // Measured cost of one full tick of this region, used to choose the divisor.
     public long costNanos() {
         return this.costNanos;
     }
 
     public void updateCost(long entityNanos, long blockEntityNanos) {
         long observed = entityNanos + blockEntityNanos;
-        // Exponential moving average: a single expensive tick should nudge the divisor, not swing
-        // it, or the throttle oscillates and the region visibly stutters.
+        // Smoothed so one expensive tick cannot swing the divisor and make the throttle oscillate.
         this.costNanos = this.costNanos == 0 ? observed : (this.costNanos * 3 + observed) / 4;
     }
 

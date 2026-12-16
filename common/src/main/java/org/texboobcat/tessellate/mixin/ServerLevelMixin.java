@@ -153,13 +153,6 @@ public abstract class ServerLevelMixin {
             index.drainDeferredCallbacks();
         }
         org.texboobcat.tessellate.region.DeferredMainThreadWork.drain();
-
-        // The throttle steers toward a target tick time, so it needs to know what the tick
-        // actually costs. The server already smooths this over the last hundred ticks.
-        ServerLevel self = (ServerLevel) (Object) this;
-        if (self.getServer() != null) {
-            RegionTracker.recordServerTickNanos(self.getServer().getAverageTickTimeNanos());
-        }
     }
 
     // Routes block events into the queue owned by their current region. The router retains one

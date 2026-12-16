@@ -14,6 +14,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The build runs third-party Gradle plugins and a modded server. Do not leave the
+          # write-scoped token in .git/config for them; the release step passes it explicitly.
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -36,4 +40,22 @@ jobs:
         run: |
           mapfile -t artifacts < <(find fabric/build/libs neoforge/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-dev-shadow.jar' ! -name '*-sources.jar')
           test "${#artifacts[@]}" -eq 2
+          # A re-run after a failed Maven publish finds the release already created.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; skipping."
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" "${artifacts[@]}" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+      # Runs only when a MAVEN_URL repository secret is configured. The credentials are
+      # scoped to this step so the build and GameTest steps above never see them.
+      - name: Publish to Maven
+        env:
+          MAVEN_URL: ${{ secrets.MAVEN_URL }}
+          MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
+        run: |
+          if [ -z "$MAVEN_URL" ]; then
+            echo "MAVEN_URL secret not set; skipping Maven publish."
+            exit 0
+          fi
+          bash ./gradlew publish --no-daemon --stacktrace

@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /** Records runtime compatibility failures without uploading raw server logs or stack traces. */
 public final class CompatibilityReporter {
@@ -68,14 +69,17 @@ public final class CompatibilityReporter {
                 .map(mod -> new InstalledMod(mod.getModId(), mod.getVersion()))
                 .toList();
             String loader = Platform.isFabric() ? "fabric" : "neoforge";
-            RemoteRules rules = loadMatchingRules(
-                URI.create(Config.compatibilityRulesEndpoint), loader, mods);
-            if (Config.compatibilityRulesEndpoint.equals(
+            URI endpoint = URI.create(Config.compatibilityRulesEndpoint);
+            if (!Config.compatibilityRulesEndpoint.equals(
                     Config.DEFAULT_COMPATIBILITY_RULES_ENDPOINT)) {
-                rules = rules.merge(loadMatchingRules(
-                    URI.create(Config.DEFAULT_COMPATIBILITY_FEATURE_RULES_ENDPOINT), loader, mods));
+                return loadMatchingRules(endpoint, loader, mods);
             }
-            return rules;
+            // Concurrent, so server start waits for one round trip instead of two.
+            URI featureEndpoint = URI.create(Config.DEFAULT_COMPATIBILITY_FEATURE_RULES_ENDPOINT);
+            CompletableFuture<RemoteRules> featureRules = CompletableFuture.supplyAsync(
+                () -> loadMatchingRules(featureEndpoint, loader, mods));
+            RemoteRules rules = loadMatchingRules(endpoint, loader, mods);
+            return rules.merge(featureRules.join());
         } catch (IllegalArgumentException failure) {
             LOGGER.warn("tessellate: could not load compatibility rules: {}", failure.toString());
         }
@@ -142,7 +146,9 @@ public final class CompatibilityReporter {
                 CompatibilityTicks.failedBlockEntityTypeId(failure), suspect,
                 mods.stream().map(mod -> new InstalledMod(mod.getModId(), mod.getVersion())).toList());
             notifyPlayers(report, reason);
-            if (!Config.compatibilityReportEndpoint.isBlank()) {
+            // Dev mode never uploads: a mod under development would flood the shared report table.
+            if (!Config.devMode && !Config.compatibilityReportEndpoint.isBlank()
+                && !Config.compatibilityReportApiKey.isBlank()) {
                 send(report);
             }
         } catch (RuntimeException | LinkageError reportFailure) {
@@ -164,8 +170,15 @@ public final class CompatibilityReporter {
                 .withStyle(style -> style.withColor(ChatFormatting.YELLOW).withUnderlined(true)
                     .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD,
                         issueReport(report, reason)))));
-        currentServer.execute(() -> currentServer.getPlayerList()
-            .broadcastSystemMessage(message, false));
+        // Operators only: the copyable report embeds the fallback reason, which can name chunk
+        // coordinates and entities, and only operators can act on it anyway.
+        currentServer.execute(() -> {
+            for (var player : currentServer.getPlayerList().getPlayers()) {
+                if (player.hasPermissions(2)) {
+                    player.sendSystemMessage(message);
+                }
+            }
+        });
     }
 
     static String issueReport(Report report, String reason) {
@@ -463,6 +476,10 @@ public final class CompatibilityReporter {
 
         private static final RemoteRules EMPTY = new RemoteRules(
             List.of(), List.of(), List.of(), List.of(), List.of());
+
+        public static RemoteRules none() {
+            return EMPTY;
+        }
 
         private RemoteRules merge(RemoteRules other) {
             return new RemoteRules(merge(mainThreadEntities, other.mainThreadEntities),

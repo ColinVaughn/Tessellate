@@ -161,7 +161,7 @@ class RegionThrottleTest {
     @Test
     void aHealthyServerGetsAlmostTheWholeTargetAsBudget() {
         // 41 ms tick, 35 ms of it region work, so 6 ms of overhead the regions cannot control.
-        // A 45 ms target leaves them 39 ms - more than they are using, so nothing is throttled.
+        // A 45 ms target leaves them 39 ms, more than they are using, so nothing is throttled.
         long budget = RegionThrottle.effectiveBudgetNanos(ms(41.0), ms(35.0), ms(45.0), ms(25.0));
         assertEquals(ms(39.0), budget);
 
@@ -202,6 +202,37 @@ class RegionThrottleTest {
         // That must not produce negative overhead and a budget larger than the target.
         assertEquals(ms(45.0),
             RegionThrottle.effectiveBudgetNanos(ms(30.0), ms(50.0), ms(45.0), ms(25.0)));
+    }
+
+    private static List<Region> regionsThatTook(double... millis) {
+        List<Region> regions = new ArrayList<>();
+        for (int i = 0; i < millis.length; i++) {
+            Region region = new Region(i + 1, 2);
+            region.recordTick(ms(millis[i]));
+            regions.add(region);
+        }
+        return regions;
+    }
+
+    @Test
+    void serialTicksWaitForEveryRegion() {
+        assertEquals(ms(30.0), RegionThrottle.mainThreadRegionNanos(regionsThatTook(10, 10, 10), 1));
+    }
+
+    @Test
+    void parallelTicksWaitOnlyForTheLongestLane() {
+        // Eight 10 ms regions on eight lanes keep the main thread waiting 10 ms, not 80. Counting
+        // the sum zeroed the measured overhead and handed regions the whole target every tick.
+        List<Region> regions = regionsThatTook(10, 10, 10, 10, 10, 10, 10, 10);
+        assertEquals(ms(10.0), RegionThrottle.mainThreadRegionNanos(regions, 8));
+        long budget = RegionThrottle.effectiveBudgetNanos(ms(40.0),
+            RegionThrottle.mainThreadRegionNanos(regions, 8), ms(45.0), ms(5.0));
+        assertEquals(ms(15.0), budget);
+    }
+
+    @Test
+    void oneSlowRegionSetsTheParallelWait() {
+        assertEquals(ms(30.0), RegionThrottle.mainThreadRegionNanos(regionsThatTook(30, 2, 2), 3));
     }
 
     // parallelLanes is deliberately not tested here: it reads Config, which cannot be loaded

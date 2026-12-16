@@ -25,7 +25,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.PlatformHooks;
-import org.texboobcat.tessellate.api.TessellateApi;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.CompatibilityTicks;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
@@ -99,7 +98,8 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     // field is public and read directly from hundreds of places across vanilla and every mod.
     @Inject(method = "<init>", at = @At("RETURN"))
     private void tessellate$installThreadLocalRandom(CallbackInfo ci) {
-        if (Config.threadLocalRandom) {
+        // Client levels have no region workers.
+        if (Config.threadLocalRandom && (Object) this instanceof ServerLevel) {
             this.random = new ThreadLocalRandomSource();
         }
         this.tessellate$blockRandom = new ThreadLocalBlockRandom(this.randValue);
@@ -124,6 +124,22 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     private void tessellate$workerProfiler(CallbackInfoReturnable<ProfilerFiller> cir) {
         if (RegionWorkers.isWorkerThread()) {
             cir.setReturnValue(InactiveProfiler.INSTANCE);
+        }
+    }
+
+    // NeoForge calls onNeighborChange on each neighbour directly instead of going through the
+    // neighbour updater, so the cross-region check has to happen here for both loaders.
+    @Inject(method = "updateNeighbourForOutputSignal", at = @At("HEAD"), cancellable = true)
+    private void tessellate$deferCrossRegionOutputSignal(BlockPos pos,
+                                                       net.minecraft.world.level.block.Block block,
+                                                       CallbackInfo ci) {
+        Level self = (Level) (Object) this;
+        if (RegionWorkers.isWorkerThread()
+            && !org.texboobcat.tessellate.region.RedstoneUpdates.canRun(self, pos)) {
+            BlockPos source = pos.immutable();
+            org.texboobcat.tessellate.region.RedstoneUpdates.defer(self, source,
+                () -> self.updateNeighbourForOutputSignal(source, block));
+            ci.cancel();
         }
     }
 
@@ -296,22 +312,39 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         }
     }
 
+    // The lookup and the deferral closure would otherwise cost every block entity every tick,
+    // though they matter only once a mod has asked for main-thread ticking.
+    @Unique
+    private static boolean tessellate$deferredToMainThread(Level level, TickingBlockEntity ticker,
+                                                         BlockPos pos) {
+        if (!org.texboobcat.tessellate.region.MainThreadTypes.anyBlockEntityTypes()) {
+            return false;
+        }
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        return blockEntity != null && CompatibilityTicks.deferBlockEntity(
+            blockEntity.getType(), () -> tessellate$tickBlockEntity(level, ticker, pos));
+    }
+
     @Unique
     private static void tessellate$tickBlockEntity(Level level, TickingBlockEntity ticker,
                                                    BlockPos pos) {
-        BlockEntity blockEntity = RegionWorkers.isWorkerThread()
-            || TessellateApi.hasMainThreadBlockEntityTypes() ? level.getBlockEntity(pos) : null;
-        if (blockEntity != null && CompatibilityTicks.deferBlockEntity(
-                blockEntity.getType(), () -> tessellate$tickBlockEntity(level, ticker, pos))) {
+        boolean worker = RegionWorkers.isWorkerThread();
+        if (worker && tessellate$deferredToMainThread(level, ticker, pos)) {
             return;
         }
-        if (!ticker.isRemoved() && level.tickRateManager().runsNormally()
-            && level.shouldTickBlocksAt(pos)) {
-            if (blockEntity == null) {
-                ticker.tick();
-            } else {
-                CompatibilityTicks.tickBlockEntity(blockEntity.getType(), ticker::tick);
-            }
+        if (ticker.isRemoved() || !level.tickRateManager().runsNormally()
+            || !level.shouldTickBlocksAt(pos)) {
+            return;
+        }
+        if (!worker) {
+            ticker.tick();
+            return;
+        }
+        try {
+            ticker.tick();
+        } catch (RuntimeException | Error failure) {
+            throw CompatibilityTicks.blockEntityTickFailure(level.getBlockEntity(pos), ticker,
+                failure);
         }
     }
 
@@ -334,7 +367,9 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     // Left alone if another mod has replaced the updater with something that is not vanilla's,
     // since guessing at a third party's threading model is worse than not touching it.
     private void tessellate$installThreadLocalNeighborUpdater() {
-        if (!Config.threadLocalRandom) {
+        // Client levels are never ticked by workers, and the per-thread copies would pin a
+        // ClientLevel to the render thread after it is unloaded.
+        if (!Config.threadLocalRandom || !((Object) this instanceof ServerLevel)) {
             return;
         }
         if (!(this.neighborUpdater instanceof net.minecraft.world.level.redstone.CollectingNeighborUpdater existing)) {

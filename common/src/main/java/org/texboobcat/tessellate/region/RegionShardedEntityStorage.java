@@ -1,7 +1,6 @@
 package org.texboobcat.tessellate.region;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
-import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -25,8 +24,6 @@ import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.guard.Ownership;
 import org.texboobcat.tessellate.mixin.accessor.EntitySectionStorageAccessor;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -89,7 +86,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCell(this.cellOfSection(sectionKey));
+            bound.leaseCellAndNeighbours(this.cellOfSection(sectionKey));
         }
     }
 
@@ -97,7 +94,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCell(this.cellOfChunk(chunkPos));
+            bound.leaseCellAndNeighbours(this.cellOfChunk(chunkPos));
         }
     }
 
@@ -144,23 +141,6 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         return this.shards.size();
     }
 
-    // Snapshot of accessible entities in the shards owned by one stable region.
-    public List<T> entitiesInRegion(Region region) {
-        List<T> entities = new ArrayList<>();
-        Long2ObjectMap<EntitySectionStorage<T>> current = this.shards;
-        for (LongIterator cells = region.sections().iterator(); cells.hasNext(); ) {
-            EntitySectionStorage<T> shard = current.get(cells.nextLong());
-            if (shard == null) {
-                continue;
-            }
-            for (EntitySection<T> section : sectionsOf(shard).values()) {
-                if (section.getStatus().isAccessible()) {
-                    section.getEntities().forEach(entities::add);
-                }
-            }
-        }
-        return entities;
-    }
 
     // ---- routing ---------------------------------------------------------------------------
 
@@ -223,7 +203,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCell(cell);
+            bound.leaseCellAndNeighbours(cell);
         }
         if (!Config.assertShardOwnership) {
             return;
@@ -319,32 +299,76 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         }
 
         AbortTracker<T> tracker = new AbortTracker<>(consumer);
+        long cellsInBox = (long) (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
+        // Sorting the shard keys costs about as much as probing ten to fifteen cells per shard, so
+        // only a box far wider than the loaded world (a selector with a huge dx/dz) switches to
+        // visiting just the shards that exist, in the same order.
+        if (cellsInBox > 16L * current.size()) {
+            visitExistingShards(current, boundingBox, minCellX, maxCellX, minCellZ, maxCellZ,
+                tracker);
+        } else {
+            visitCellRange(current, boundingBox, minCellX, maxCellX, minCellZ, maxCellZ,
+                tracker);
+        }
+    }
+
+    private void visitCellRange(Long2ObjectMap<EntitySectionStorage<T>> current,
+                                AABB boundingBox, int minCellX, int maxCellX,
+                                int minCellZ, int maxCellZ, AbortTracker<T> tracker) {
         for (int cellX = minCellX; cellX <= maxCellX; cellX++) {
             for (int cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
                 EntitySectionStorage<T> shard = current.get(RegionSectionPos.pack(cellX, cellZ));
-                if (shard == null) {
-                    continue;
-                }
-                // Limit the traversal, not the entity filter: the caller's consumer still holds
-                // the original box. Besides avoiding repeated out-of-shard AVL walks, this lets
-                // Lithium's direct-section path see the shard-sized range it can optimize.
-                AABB shardBox = new AABB(
-                    Math.max(boundingBox.minX,
-                        RegionShardBounds.minQueryBlock(cellX, this.sectionShift)),
-                    boundingBox.minY,
-                    Math.max(boundingBox.minZ,
-                        RegionShardBounds.minQueryBlock(cellZ, this.sectionShift)),
-                    Math.min(boundingBox.maxX,
-                        RegionShardBounds.maxQueryBlock(cellX, this.sectionShift)),
-                    boundingBox.maxY,
-                    Math.min(boundingBox.maxZ,
-                        RegionShardBounds.maxQueryBlock(cellZ, this.sectionShift)));
-                shard.forEachAccessibleNonEmptySection(shardBox, tracker);
-                if (tracker.aborted) {
+                if (shard != null && visitShard(shard, cellX, cellZ, boundingBox, tracker)) {
                     return;
                 }
             }
         }
+    }
+
+    private void visitExistingShards(Long2ObjectMap<EntitySectionStorage<T>> current,
+                                     AABB boundingBox, int minCellX, int maxCellX,
+                                     int minCellZ, int maxCellZ, AbortTracker<T> tracker) {
+        long[] cells = current.keySet().toLongArray();
+        int count = 0;
+        for (long cell : cells) {
+            int x = RegionSectionPos.x(cell);
+            int z = RegionSectionPos.z(cell);
+            if (x >= minCellX && x <= maxCellX && z >= minCellZ && z <= maxCellZ) {
+                cells[count++] = cell;
+            }
+        }
+        long[] inBox = java.util.Arrays.copyOf(cells, count);
+        it.unimi.dsi.fastutil.longs.LongArrays.quickSort(inBox, (a, b) -> {
+            int byX = Integer.compare(RegionSectionPos.x(a), RegionSectionPos.x(b));
+            return byX != 0 ? byX : Integer.compare(RegionSectionPos.z(a), RegionSectionPos.z(b));
+        });
+        for (long cell : inBox) {
+            if (visitShard(current.get(cell), RegionSectionPos.x(cell), RegionSectionPos.z(cell),
+                boundingBox, tracker)) {
+                return;
+            }
+        }
+    }
+
+    // Returns whether the consumer aborted.
+    private boolean visitShard(EntitySectionStorage<T> shard, int cellX, int cellZ,
+                               AABB boundingBox, AbortTracker<T> tracker) {
+        // Limit the traversal, not the entity filter: the caller's consumer still holds
+        // the original box. Besides avoiding repeated out-of-shard AVL walks, this lets
+        // Lithium's direct-section path see the shard-sized range it can optimize.
+        AABB shardBox = new AABB(
+            Math.max(boundingBox.minX,
+                RegionShardBounds.minQueryBlock(cellX, this.sectionShift)),
+            boundingBox.minY,
+            Math.max(boundingBox.minZ,
+                RegionShardBounds.minQueryBlock(cellZ, this.sectionShift)),
+            Math.min(boundingBox.maxX,
+                RegionShardBounds.maxQueryBlock(cellX, this.sectionShift)),
+            boundingBox.maxY,
+            Math.min(boundingBox.maxZ,
+                RegionShardBounds.maxQueryBlock(cellZ, this.sectionShift)));
+        shard.forEachAccessibleNonEmptySection(shardBox, tracker);
+        return tracker.aborted;
     }
 
     // Propagates an abort across the shard fan-out.

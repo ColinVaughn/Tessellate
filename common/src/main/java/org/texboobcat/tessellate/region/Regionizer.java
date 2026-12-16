@@ -14,26 +14,24 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
-// Groups entity-ticking sections into regions: connected components under Chebyshev distance
-// <= mergeRadius.
-//
-// The separation invariant the design depends on is a consequence of that definition rather than
-// an extra rule. If two ticking sections are within mergeRadius of each other they are in
-// the same component, so two distinct regions are always more than mergeRadius
-// sections apart. With shift 2 and radius 2 that is a guaranteed 128-block buffer, wider than mob
-// target scans, pathfinder range and neighbor-update propagation.
-//
-// Changes are queued and applied only in update(), which runs on the main thread after
-// the affected merge neighborhood is idle. Unrelated regions may keep ticking.
-//
-// Contains no Minecraft types.
+// Regions are connected components of ticking sections under Chebyshev distance <= mergeRadius,
+// so distinct regions are always more than mergeRadius sections apart. With shift 2 and radius
+// 2 that guarantees a 128-block buffer, wider than mob target scans, pathfinding range and
+// neighbor-update propagation.
 public final class Regionizer {
 
     private final int sectionShift;
     private final int mergeRadius;
     private final RegionizerListener listener;
 
+    // Only update() and the listener callbacks it fires touch this map.
     private final Long2ObjectMap<Region> sectionToRegion = new Long2ObjectOpenHashMap<>();
+    // Async workers from an earlier tick can still look up owners while update() rewrites the
+    // working map, and a fastutil map is unsafe to read mid-rehash, so other threads read this
+    // copy, republished after every update().
+    private volatile Long2ObjectMap<Region> publishedSections = new Long2ObjectOpenHashMap<>();
+    // Lookups from inside update(), including listener callbacks, must see the map being rewritten.
+    private volatile Thread updatingThread;
     private final Int2ObjectMap<Region> regionsById = new Int2ObjectOpenHashMap<>();
 
     private final LongSet pendingAdd = new LongOpenHashSet();
@@ -88,18 +86,22 @@ public final class Regionizer {
     }
 
     public Region regionForSection(long section) {
-        return this.sectionToRegion.get(section);
+        return sectionsForReader().get(section);
     }
 
     public Region regionForChunk(int chunkX, int chunkZ) {
-        return this.sectionToRegion.get(RegionSectionPos.fromChunk(chunkX, chunkZ, this.sectionShift));
+        return sectionsForReader().get(RegionSectionPos.fromChunk(chunkX, chunkZ, this.sectionShift));
     }
 
     public Region regionForChunkLong(long chunkPos) {
-        return this.sectionToRegion.get(RegionSectionPos.fromChunkLong(chunkPos, this.sectionShift));
+        return sectionsForReader().get(RegionSectionPos.fromChunkLong(chunkPos, this.sectionShift));
     }
 
-    // ---- queueing -------------------------------------------------------------------------
+    private Long2ObjectMap<Region> sectionsForReader() {
+        return Thread.currentThread() == this.updatingThread
+            ? this.sectionToRegion
+            : this.publishedSections;
+    }
 
     // Chunk key uses the ChunkPos#asLong convention: x low 32 bits, z high 32 bits.
     private static long chunkKey(int chunkX, int chunkZ) {
@@ -110,7 +112,9 @@ public final class Regionizer {
         queueAddChunkLong(chunkKey(chunkX, chunkZ));
     }
 
-    public void queueAddChunkLong(long chunkPos) {
+    // Returns true when the chunk changed which sections are ticking, i.e. a topology change was
+    // queued. A chunk joining a section that already ticks changes nothing.
+    public boolean queueAddChunkLong(long chunkPos) {
         long section = RegionSectionPos.fromChunkLong(chunkPos, this.sectionShift);
         LongSet chunks = this.chunksBySection.get(section);
         if (chunks == null) {
@@ -120,47 +124,58 @@ public final class Regionizer {
         if (chunks.add(chunkPos) && chunks.size() == 1) {
             this.pendingAdd.add(section);
             this.pendingRemove.remove(section);
+            return true;
         }
+        return false;
     }
 
     public void queueRemoveChunk(int chunkX, int chunkZ) {
         queueRemoveChunkLong(chunkKey(chunkX, chunkZ));
     }
 
-    public void queueRemoveChunkLong(long chunkPos) {
+    // Returns true when the chunk was the section's last ticking chunk, so its removal was queued.
+    public boolean queueRemoveChunkLong(long chunkPos) {
         long section = RegionSectionPos.fromChunkLong(chunkPos, this.sectionShift);
         LongSet chunks = this.chunksBySection.get(section);
         if (chunks == null) {
-            return;
+            return false;
         }
         if (chunks.remove(chunkPos) && chunks.isEmpty()) {
             this.chunksBySection.remove(section);
             this.pendingRemove.add(section);
             this.pendingAdd.remove(section);
+            return true;
         }
+        return false;
     }
 
     public boolean hasPendingChanges() {
         return !this.pendingAdd.isEmpty() || !this.pendingRemove.isEmpty();
     }
 
-    // ---- apply ----------------------------------------------------------------------------
-
-    // Applies queued changes on the main thread after their affected regions are idle.
+    // Main thread, once the affected merge neighborhood is idle.
     public void update() {
-        if (!this.pendingRemove.isEmpty()) {
-            LongSet removals = new LongOpenHashSet(this.pendingRemove);
-            this.pendingRemove.clear();
-            for (LongIterator it = removals.iterator(); it.hasNext(); ) {
-                applyRemove(it.nextLong());
+        this.updatingThread = Thread.currentThread();
+        try {
+            if (!this.pendingRemove.isEmpty()) {
+                LongSet removals = new LongOpenHashSet(this.pendingRemove);
+                this.pendingRemove.clear();
+                for (LongIterator it = removals.iterator(); it.hasNext(); ) {
+                    applyRemove(it.nextLong());
+                }
             }
-        }
-        if (!this.pendingAdd.isEmpty()) {
-            LongSet additions = new LongOpenHashSet(this.pendingAdd);
-            this.pendingAdd.clear();
-            for (LongIterator it = additions.iterator(); it.hasNext(); ) {
-                applyAdd(it.nextLong());
+            if (!this.pendingAdd.isEmpty()) {
+                LongSet additions = new LongOpenHashSet(this.pendingAdd);
+                this.pendingAdd.clear();
+                for (LongIterator it = additions.iterator(); it.hasNext(); ) {
+                    applyAdd(it.nextLong());
+                }
             }
+        } finally {
+            // Topology changes are rare, so copying the whole map here is cheap next to a hash
+            // lookup on every worker-side owner query.
+            this.publishedSections = new Long2ObjectOpenHashMap<>(this.sectionToRegion);
+            this.updatingThread = null;
         }
     }
 
@@ -268,7 +283,6 @@ public final class Regionizer {
         return fresh;
     }
 
-    // Distinct regions owning a section within mergeRadius of section.
     private List<Region> neighboringRegions(long section) {
         int sx = RegionSectionPos.x(section);
         int sz = RegionSectionPos.z(section);
@@ -297,7 +311,6 @@ public final class Regionizer {
         return best;
     }
 
-    // Connected components of sections under Chebyshev distance <= mergeRadius.
     private List<LongSet> connectedComponents(LongSet sections) {
         List<LongSet> components = new ArrayList<>();
         LongSet unvisited = new LongOpenHashSet(sections);

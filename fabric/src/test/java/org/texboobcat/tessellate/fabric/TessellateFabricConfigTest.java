@@ -25,12 +25,14 @@ class TessellateFabricConfigTest {
 
         assertTrue(values.regionsEnabled());
         assertEquals(8, values.sectionShift());
-        assertEquals(1, values.mergeRadius());
+        assertEquals(2, values.mergeRadius());
         assertEquals(50.0, values.targetTickMillis());
         assertEquals(0, values.workerThreads());
         assertEquals(java.util.List.of("minecraft:allay"), values.mainThreadEntities());
         assertEquals(java.util.List.of("minecraft:allay"),
             input.get("compatibility.mainThreadEntities"));
+        assertEquals(java.util.List.of(), values.mainThreadBlockEntities());
+        assertEquals(java.util.List.of(), input.get("compatibility.mainThreadBlockEntities"));
         assertFalse(values.serializeEntityTicks());
         assertEquals(false, input.get("compatibility.serializeEntityTicks"));
         assertFalse(values.strictGuard());

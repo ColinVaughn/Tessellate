@@ -27,27 +27,13 @@ public final class RegionTracker {
 
     private static volatile long serverTickNanos;
 
-    // The server's own smoothed tick time, and what regions cost inside it.
-    //
-    // Summed across levels rather than taken per level: the throttle is deciding how to share
-    // one server tick, and a level that looks at its own work alone would treat every other level's
-    // cost as headroom it could spend.
+    // The server's own smoothed tick time.
     public static long serverTickNanos() {
         return serverTickNanos;
     }
 
     public static void recordServerTickNanos(long nanos) {
         serverTickNanos = nanos;
-    }
-
-    public static long regionWorkNanos() {
-        long total = 0L;
-        for (LevelRegionIndex index : INDEXES.values()) {
-            for (Region region : index.regionizer().regions()) {
-                total += region.lastTickNanos() + region.lastBlockEntityNanos();
-            }
-        }
-        return total;
     }
 
     public static ViolationLog violations() {
@@ -77,6 +63,9 @@ public final class RegionTracker {
             MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
                 MainThreadBoundaries.globalSource(index.levelKey()),
                 RegionTracker::quiesceAndDrain);
+            // Work queued through TessellateApi.executeOnRegion would otherwise vanish with the
+            // index. Each runs under its region's scope, as it would have on the next tick.
+            index.runPerRegionThenUnbound(() -> { });
         }
         INDEXES.remove(level.dimension());
     }
@@ -96,12 +85,25 @@ public final class RegionTracker {
         }
     }
 
+    // The previous tick alone, matching the regions' own last-tick costs the throttle compares it
+    // with. The server's hundred-tick average lags: after the throttle cuts region work, the stale
+    // average reads as overhead and over-throttles for seconds. tickServer stores slot
+    // tickCount % 100 after the level ticks, so the slot before the current count is complete.
+    private static long lastServerTickNanos(@Nullable net.minecraft.server.MinecraftServer server) {
+        if (server == null || server.getTickCount() <= 1) {
+            return 0L;
+        }
+        long[] times = server.getTickTimesNanos();
+        return times[(server.getTickCount() - 1) % times.length];
+    }
+
     public static void onLevelTick(ServerLevel level) {
         if (!Config.regionsEnabled) {
             return;
         }
         LevelRegionIndex index = INDEXES.get(level.dimension());
         if (index != null) {
+            recordServerTickNanos(lastServerTickNanos(level.getServer()));
             index.tick();
             if (level.getBlockTicks() instanceof RegionalLevelTicks<?> blockTicks) {
                 blockTicks.reconcile(index);
@@ -149,6 +151,8 @@ public final class RegionTracker {
     // and the main thread reads it at the start of every tick.
     private static volatile boolean parallelAllowed = true;
     private static volatile String degradeReason;
+    // Set by forceSerial (config or remote rules): a fallback reset must not undo that decision.
+    private static volatile boolean forcedSerial;
     private static final java.util.concurrent.atomic.AtomicLong UNAVAILABLE_CHUNKS =
         new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong DEFERRED_AUTOSAVES =
@@ -195,21 +199,46 @@ public final class RegionTracker {
 
     private static void degradeToSerial(String reasonCode, String reason,
                                         @Nullable Throwable failure) {
-        if (parallelAllowed) {
-            parallelAllowed = false;
-            degradeReason = reason;
+        if (claimSerial(reason)) {
+            // Check-based fallbacks carry no exception; in dev mode log the call site anyway, and
+            // hand it to the reporter so it can name the suspect mod.
+            Throwable site = failure;
+            if (site == null && Config.devMode) {
+                site = new Throwable("tessellate dev mode: call site of " + reasonCode);
+                LOGGER.warn("tessellate: dev mode stack for the serial fallback below", site);
+            }
             CompatibilityReporter.report("region-ticking", "serial-fallback",
-                "falling back to serial region ticking for this session: " + reason, failure,
+                "falling back to serial region ticking for this session: " + reason, site,
                 reasonCode);
         }
     }
 
     public static void forceSerial(String reason) {
-        if (parallelAllowed) {
-            parallelAllowed = false;
-            degradeReason = reason;
+        if (claimSerial(reason)) {
+            forcedSerial = true;
             LOGGER.warn("tessellate: using serial region ticking: {}", reason);
         }
+    }
+
+    // Dev mode: lets a mod developer retry after a fallback without restarting. Runs from a
+    // command, so every region is idle.
+    public static synchronized boolean resetDegradedSerial() {
+        if (parallelAllowed || forcedSerial) {
+            return false;
+        }
+        parallelAllowed = true;
+        degradeReason = null;
+        return true;
+    }
+
+    // Workers can fail at the same moment; only the first may record the reason and report it.
+    private static synchronized boolean claimSerial(String reason) {
+        if (!parallelAllowed) {
+            return false;
+        }
+        parallelAllowed = false;
+        degradeReason = reason;
+        return true;
     }
 
     // A worker asked for a chunk that was not already loaded.
@@ -228,7 +257,10 @@ public final class RegionTracker {
         VIOLATIONS.clear();
         parallelAllowed = true;
         degradeReason = null;
+        forcedSerial = false;
         UNAVAILABLE_CHUNKS.set(0);
+        DEFERRED_AUTOSAVES.set(0);
+        serverTickNanos = 0L;
         DeferredMainThreadWork.reset();
         PhaseStats.reset();
         MainThreadBoundaries.reset();

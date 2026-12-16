@@ -7,14 +7,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-// Records ownership violations, collapsing repeats from the same call site.
-//
-// A single bad mod handler can violate thousands of times per tick, so the log counts every
-// occurrence but stores one entry per distinct site. Thread-safe: violations originate on region
-// worker threads.
+// One entry per distinct call site, since a single bad handler can violate thousands of times
+// per tick. Written from worker threads.
 public final class ViolationLog {
 
-    // One distinct violating call site.
     public static final class Entry {
         private final int regionId;
         private final String levelKey;
@@ -86,8 +82,14 @@ public final class ViolationLog {
 
     // Distinct sites, most frequent first.
     public List<Entry> entries() {
-        List<Entry> list = new ArrayList<>(this.bySite.values());
-        list.sort((a, b) -> Long.compare(b.count(), a.count()));
+        // Sort on a snapshot of the counts. Workers keep incrementing them during async loops, and
+        // a comparator whose answers change mid-sort can make TimSort throw.
+        Map<Entry, Long> counts = new java.util.IdentityHashMap<>();
+        for (Entry entry : this.bySite.values()) {
+            counts.put(entry, entry.count());
+        }
+        List<Entry> list = new ArrayList<>(counts.keySet());
+        list.sort((a, b) -> Long.compare(counts.get(b), counts.get(a)));
         return Collections.unmodifiableList(list);
     }
 

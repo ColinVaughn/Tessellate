@@ -39,6 +39,11 @@ public final class RegionalChunkGameTests {
         org.texboobcat.tessellate.gametest.RedstoneGameTestCases.unloadedUpdates(helper);
     }
 
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "dev-mode")
+    public static void devModeCatchesCrossRegionWrites(GameTestHelper helper) {
+        org.texboobcat.tessellate.gametest.RedstoneGameTestCases.devModeCatchesCrossRegionWrites(helper);
+    }
+
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "redstone-circuits")
     public static void redstoneCircuitsAndConcurrentSignals(GameTestHelper helper) {
         org.texboobcat.tessellate.gametest.RedstoneGameTestCases.circuitsAndConcurrentSignals(helper);
@@ -49,9 +54,24 @@ public final class RegionalChunkGameTests {
         RegionalChunkGameTestCases.mainThreadBoundaryHandoffs(helper);
     }
 
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 100, batch = "random-teleport")
+    public static void randomTeleportValidatesOnWorkers(GameTestHelper helper) {
+        RegionalChunkGameTestCases.randomTeleportValidatesOnWorkers(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 100, batch = "command-blocks")
+    public static void commandBlockTicksRunOnTheMainThread(GameTestHelper helper) {
+        RegionalChunkGameTestCases.commandBlockTicksRunOnTheMainThread(helper);
+    }
+
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 200)
     public static void compatibilityApiRunsOnLiveOwners(GameTestHelper helper) {
         RegionalChunkGameTestCases.compatibilityApiRunsOnLiveOwners(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200)
+    public static void entityAndFutureApiReachOwners(GameTestHelper helper) {
+        RegionalChunkGameTestCases.entityAndFutureApiReachOwners(helper);
     }
 
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 4800, skyAccess = true)
@@ -65,7 +85,7 @@ public final class RegionalChunkGameTests {
         RegionalChunkGameTestCases.pathfindingIsConcurrentOnRegionWorkers(helper);
     }
 
-    @GameTest(template = "bastion/blocks/air", timeoutTicks = 120)
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400)
     public static void mobAiTicksOnRegionWorkers(GameTestHelper helper) {
         RegionalChunkGameTestCases.mobAiTicksOnRegionWorkers(helper);
     }

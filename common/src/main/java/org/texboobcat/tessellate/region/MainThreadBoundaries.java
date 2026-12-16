@@ -56,8 +56,7 @@ public final class MainThreadBoundaries {
 
     public static String currentSource() {
         RegionThreadContext.Binding binding = RegionThreadContext.currentBinding();
-        return binding == null ? "global/main"
-            : source(binding.levelKey(), binding.region().id());
+        return binding == null ? "global/main" : binding.source();
     }
 
     public static String source(String levelKey, int regionId) {

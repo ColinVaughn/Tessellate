@@ -239,11 +239,16 @@ diagnostics.
 | `regions.scopedScheduledTicks` | `true` | region-own block/fluid schedulers; false uses one serial fallback child |
 | `regions.scopedBlockEvents` | `true` | region-own block-event callbacks; false uses the serial fallback queue |
 | `compatibility.mainThreadEntities` | `["creaturefeature:toadstool"]` | entity types forced onto the main thread until their mods adopt the compatibility API |
+| `compatibility.mainThreadBlockEntities` | `[]` | block entity types forced onto the main thread until their mods adopt the compatibility API |
 | `compatibility.forceSerialMods` | `[]` | loaded mod IDs that force serial region ticking for the session |
 | `compatibility.rulesEndpoint` | Tessellate's public rules table | curated compatibility restrictions; blank disables remote rules |
 | `compatibility.rulesApiKey` | public key | read-only rules key; never use a service-role key |
 | `compatibility.reportEndpoint` | Tessellate's report service | sends structured failure reports; blank opts out |
 | `compatibility.reportApiKey` | public key | report-service key; blank opts out; never use a service-role key |
+| `guard.devMode` | `true` in a dev environment, else `false` | for mod authors: cross-region block writes throw with the call site, fallbacks log their stack, reports are not uploaded, `/tessellate fallback reset` is enabled |
+| `guard.strict` | `false` | Tessellate's own ownership checks throw instead of logging; leave off in production |
+| `guard.diagnoseEntitySectionRaces` | `false` | log main-thread call sites that mutate entity storage while a region runs |
+| `guard.logRegionChanges` | `false` | log every region create/merge/split/destroy; very noisy |
 
 To return to serial regional ticking while diagnosing a mod conflict:
 
@@ -299,6 +304,11 @@ Use `compatibility.forceSerialMods` only when the failure cannot be isolated to 
 - `/tessellate violations`: thread-ownership violations recorded (should be empty)
 - `/tessellate visualize`: stable region map plus GPU-rendered perimeter curtains; `T#` is the
   pooled worker that most recently ran the region
+- `/tessellate compat`: whether parallel ticking is active (and why not), the configured
+  `compatibility.forceSerialMods`, and every main-thread entity/block entity type with where it
+  came from (API, config, remote rule, tag)
+- `/tessellate fallback reset`: re-enable parallel ticking after a runtime fallback; `guard.devMode`
+  only, and never overrides `compatibility.forceSerialMods`
 
 When Lithium is installed, Tessellate disables Lithium's `alloc.chunk_random`,
 `entity.inactive_navigations`, and experimental `entity.block_caching` mixins through Lithium's
@@ -310,21 +320,31 @@ caching falls back to Lithium's regular collision path.
 
 ## Compatibility
 
-Mods whose entity tick touches main-thread-only state can opt that entity type out of region workers
-during mod initialization:
+Mod authors: [docs/supporting-tessellate.md](docs/supporting-tessellate.md) is the full guide
+(threading model, recipes, soft dependencies, dev mode). Failure data reported by servers can be
+queried through the read-only MCP server described in [docs/mcp.md](docs/mcp.md).
 
-```java
-TessellateApi.registerMainThreadEntity(MyEntityTypes.MY_ENTITY.get());
+Mods whose entity tick touches main-thread-only state can opt that entity type out of region
+workers. The simplest way needs no code dependency: add the type to the
+`data/tessellate/tags/entity_type/main_thread.json` tag (or `block_entity_type/main_thread.json`):
+
+```json
+{ "values": [ { "id": "mymod:my_entity", "required": false } ] }
 ```
 
-Tessellate will tick those entities on the server thread. Registration is process-wide and
-idempotent; register only the affected types so other entities retain parallel ticking. Tessellate
-waits for all active regions before replaying a whole entity tick because its interaction range is
-unknown. Block entities have the same safety fallback:
+With a code dependency, register by id during mod initialization. Registry objects such as
+`MY_ENTITY.get()` are not bound yet at that point on NeoForge, so use the id variant:
 
 ```java
-TessellateApi.registerMainThreadBlockEntity(MyBlockEntityTypes.MACHINE.get());
+TessellateApi.registerMainThreadEntityId(ResourceLocation.fromNamespaceAndPath("mymod", "my_entity"));
+TessellateApi.registerMainThreadBlockEntityId(ResourceLocation.fromNamespaceAndPath("mymod", "machine"));
 ```
+
+`registerMainThreadEntity(EntityType)` and `registerMainThreadBlockEntity(BlockEntityType)` remain
+for code that already holds the bound type. Tessellate ticks those types on the server thread.
+Registration is process-wide and idempotent; register only the affected types so other entities
+retain parallel ticking. Tessellate waits for all active regions before replaying a whole entity
+tick because its interaction range is unknown.
 
 Treat whole-type registration as a safety fallback, not the normal compatibility fix. Most mods can
 keep mob ticks parallel by fixing their shared state and isolating only the unsafe operation. A
@@ -358,10 +378,10 @@ TessellateApi.executeOnRegion(level, machinePos, () -> {
 });
 ```
 
-Use `TessellateApi.ownsCurrentRegion(level, pos)` to select an owner-local fast path, or
-`requireCurrentRegion(level, pos)` as a development assertion. `isRegionThread()` reports whether
-the current call has a Tessellate region ownership scope; it does not mistake an unrelated async
-thread for the server thread.
+Use `TessellateApi.ownsCurrentRegion(level, pos)` (also `ChunkPos`, `Entity`, and a radius
+overload) to select an owner-local fast path, or `requireCurrentRegion(level, pos)` as a
+development assertion. `isRegionThread()` reports whether the current call has a Tessellate region
+ownership scope; it does not mistake an unrelated async thread for the server thread.
 
 Main-thread code that touches a known world position should use the positional overload. It leases
 the target owner before running while unrelated regions continue:
@@ -370,6 +390,16 @@ the target owner before running while unrelated regions continue:
 TessellateApi.executeOnMainThread(level, machinePos,
     () -> updateMainThreadOnlyWorldState(level, machinePos));
 ```
+
+Regions keep running while main-thread events such as server-tick handlers execute. Main-thread
+code that is already running and touches the world (for example an end-of-tick event) calls
+`TessellateApi.leaseRegion(level, pos, radiusBlocks)` first; it waits only for the owners of that
+area. Work that touches state shared by every region (a global cache rebuild, a cross-dimension
+scan) uses `TessellateApi.executeGlobally(work)`, which runs on the main thread once no region is
+running. `TessellateApi.isParallelTickingActive()` reports whether any of this is currently in
+effect, and `TessellateApi.apiVersion()` lets a soft dependency check for newer calls.
+`executeOnEntity(entity, work)` runs work in whichever region owns an entity and follows it if it
+moves; `supplyOnRegion` and `supplyOnMainThread` return a `CompletableFuture` with the result.
 
 We tested independent region loops with:
 
@@ -397,6 +427,10 @@ Tessellate protects the shared state it knows about, but it cannot make unknown 
 
 - **Other mods can still introduce races.** Tessellate protects four level-global containers reachable
   from entity ticks. A mod that keeps its own unsafe global state can still race.
+- **Commands and tick functions are barriers.** A command or function can touch any region, so
+  it runs only once every region is idle. A datapack with a `#minecraft:tick` function therefore
+  waits for all regions at the start of every tick, which gives up the overlap asynchronous region
+  loops otherwise allow; regions still tick in parallel with each other.
 - **C2ME 0.4.0-alpha.0.120 has one test limitation.** Full live benchmarks, save/unload, restart,
   and shutdown pass with C2ME installed. Its natural-spawning GameTest fails in both serial and
   parallel regional modes, so that specific test is not counted as passing compatibility coverage.

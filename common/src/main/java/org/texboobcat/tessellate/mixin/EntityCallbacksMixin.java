@@ -31,37 +31,37 @@ public abstract class EntityCallbacksMixin {
 
     // ---- deferral ----------------------------------------------------------------------------
 
-    @Inject(method = "onCreated", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onCreated", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferCreated(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.CREATED, ci);
     }
 
-    @Inject(method = "onDestroyed", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onDestroyed", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferDestroyed(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.DESTROYED, ci);
     }
 
-    @Inject(method = "onTickingStart", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onTickingStart", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferTickingStart(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.TICKING_START, ci);
     }
 
-    @Inject(method = "onTickingEnd", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onTickingEnd", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferTickingEnd(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.TICKING_END, ci);
     }
 
-    @Inject(method = "onTrackingStart", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onTrackingStart", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferTrackingStart(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.TRACKING_START, ci);
     }
 
-    @Inject(method = "onTrackingEnd", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onTrackingEnd", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferTrackingEnd(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.TRACKING_END, ci);
     }
 
-    @Inject(method = "onSectionChange", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onSectionChange", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferSectionChange(Entity entity, CallbackInfo ci) {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.SECTION_CHANGE, ci);
     }
@@ -73,15 +73,15 @@ public abstract class EntityCallbacksMixin {
     // even with parallel ticking off.
     private static void tessellate$deferIfOffThread(Entity entity, DeferredEntityCallbacks.Kind kind,
                                                  CallbackInfo ci) {
-        if (!RegionWorkers.isWorkerThread()) {
-            return;
-        }
         LevelRegionIndex index = tessellate$index(entity);
         if (index == null) {
             return;
         }
-        index.deferredCallbacks().defer(kind, entity);
-        ci.cancel();
+        if (RegionWorkers.isWorkerThread()
+            || index.deferredCallbacks().mustQueueBehind(entity)) {
+            index.deferredCallbacks().defer(kind, entity);
+            ci.cancel();
+        }
     }
 
     // ---- per-region membership ---------------------------------------------------------------

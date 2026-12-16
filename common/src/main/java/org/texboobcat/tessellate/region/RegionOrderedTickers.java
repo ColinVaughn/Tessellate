@@ -6,6 +6,7 @@ import javax.annotation.Nullable;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.Consumer;
 
 // Walks block-entity tickers region by region, timing each region as it goes.
 //
@@ -21,6 +22,7 @@ final class RegionOrderedTickers implements Iterator<TickingBlockEntity> {
     private final List<TickingBlockEntity> backing;
     private final List<Region> regions;
     private final List<List<TickingBlockEntity>> buffers;
+    private final Consumer<TickingBlockEntity> onRemove;
 
     private int bufferIndex = -1;
     private int withinBuffer;
@@ -30,10 +32,12 @@ final class RegionOrderedTickers implements Iterator<TickingBlockEntity> {
 
     RegionOrderedTickers(List<TickingBlockEntity> backing,
                          List<Region> regions,
-                         List<List<TickingBlockEntity>> buffers) {
+                         List<List<TickingBlockEntity>> buffers,
+                         Consumer<TickingBlockEntity> onRemove) {
         this.backing = backing;
         this.regions = regions;
         this.buffers = buffers;
+        this.onRemove = onRemove;
         advanceToNonEmptyBuffer();
     }
 
@@ -88,6 +92,7 @@ final class RegionOrderedTickers implements Iterator<TickingBlockEntity> {
             throw new IllegalStateException("remove() before next()");
         }
         this.backing.remove(this.last);
+        this.onRemove.accept(this.last);
         this.last = null;
     }
 }

@@ -77,10 +77,10 @@ class ConfigTest {
 
     @Test
     void compatibilityConfigRejectsInvalidModIds() {
-        Config.configureCompatibility(java.util.List.of("c2me", "not-an-id", "c2me"),
+        Config.configureCompatibility(java.util.List.of("c2me", "Not An Id", "c2me", "fabric-mod"),
             " https://example.invalid/report ", " public-key ");
 
-        assertEquals(java.util.List.of("c2me"), Config.forceSerialMods);
+        assertEquals(java.util.List.of("c2me", "fabric-mod"), Config.forceSerialMods);
         assertEquals("https://example.invalid/report", Config.compatibilityReportEndpoint);
         assertEquals("public-key", Config.compatibilityReportApiKey);
     }

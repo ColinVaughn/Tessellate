@@ -21,17 +21,32 @@ public final class RegionThrottle {
     // Reads configuration and delegates. The policy itself takes its inputs as arguments so it
     // can be tested without a running game: Config builds a ModConfigSpec in its
     // static initializer and cannot even be loaded outside NeoForge.
-    public static void apply(Collection<Region> regions) {
-        apply(regions,
-            Config.adaptiveThrottling,
-            effectiveBudgetNanos(
-                RegionTracker.serverTickNanos(),
-                RegionTracker.regionWorkNanos(),
-                (long) (Config.targetTickMillis * 1_000_000.0),
-                (long) (Config.regionBudgetMillis * 1_000_000.0)),
-            (long) (Config.minThrottleMillis * 1_000_000.0),
-            Config.maxTickDivisor,
-            parallelLanes(regions.size()));
+    public static void apply(Collection<Region> regions, boolean asyncLoops) {
+        int lanes = parallelLanes(regions.size());
+        long target = (long) (Config.targetTickMillis * 1_000_000.0);
+        long floor = (long) (Config.regionBudgetMillis * 1_000_000.0);
+        // Async regions run beside the main thread rather than inside its tick, so main-thread
+        // overhead does not compete with them; each lane just has to keep up with the tick rate.
+        long budget = asyncLoops ? Math.max(floor, target)
+            : effectiveBudgetNanos(RegionTracker.serverTickNanos(),
+                mainThreadRegionNanos(regions, lanes), target, floor);
+        apply(regions, Config.adaptiveThrottling, budget,
+            (long) (Config.minThrottleMillis * 1_000_000.0), Config.maxTickDivisor, lanes);
+    }
+
+    // How long the main thread spent waiting on this level's region work last tick. Serially that
+    // is all of it; with parallel lanes it is only the longest lane, the same makespan estimate the
+    // projection uses. Only this level's regions: the projection covers only them, so other levels'
+    // cost must count as overhead rather than vanish from both.
+    static long mainThreadRegionNanos(Collection<Region> regions, int lanes) {
+        long sum = 0L;
+        long largest = 0L;
+        for (Region region : regions) {
+            long work = region.lastTickNanos() + region.lastBlockEntityNanos();
+            sum += work;
+            largest = Math.max(largest, work);
+        }
+        return lanes <= 1 ? sum : Math.max(largest, sum / lanes);
     }
 
     // How much of a tick region work may take.

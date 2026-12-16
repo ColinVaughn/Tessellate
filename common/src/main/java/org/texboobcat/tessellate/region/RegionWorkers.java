@@ -14,28 +14,37 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-// The thread pool that runs region ticks.
-//
-// Threads are named and identifiable, because the ownership guard's whole job is to say which
-// thread touched what, and "pool-3-thread-2" makes that report useless.
 public final class RegionWorkers {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    // Async region tasks run on pool. Barrier batches (spawning, barrier-mode ticks, scheduled
+    // tick drains) get their own threads: on a shared FIFO pool they would queue behind async
+    // regions that overran, and the main thread waiting on the batch would stall with them.
     private static ExecutorService pool;
+    private static ExecutorService barrierPool;
     private static int poolSize;
-    private static final TaskTracker TASKS = new TaskTracker();
+    // Replaced each session, so a task stuck past stop() can neither hold up the next session's
+    // awaitIdle nor push its count below zero when it finally ends.
+    private static volatile TaskTracker tasks = new TaskTracker();
+    private static volatile Session session = new Session();
 
     private RegionWorkers() {
     }
 
-    // Marker type so the guard and the chunk-access fast path can identify a worker cheaply.
+    private static final class Session {
+        private volatile boolean retired;
+    }
+
+    // Lets the guard and the chunk-access fast path identify a worker with one instanceof check.
     public static final class WorkerThread extends Thread implements PhaseStats.WorkerMarker {
         private final int index;
+        private final Session session;
 
-        WorkerThread(Runnable target, int index) {
-            super(target, "tessellate-region-" + index);
+        WorkerThread(Runnable target, String name, int index, Session session) {
+            super(target, name);
             this.index = index;
+            this.session = session;
             setDaemon(true);
         }
 
@@ -46,6 +55,11 @@ public final class RegionWorkers {
 
     public static boolean isWorkerThread() {
         return Thread.currentThread() instanceof WorkerThread;
+    }
+
+    // A worker from a stopped session that outlived the shutdown timeout.
+    public static boolean isRetiredWorker() {
+        return Thread.currentThread() instanceof WorkerThread worker && worker.session.retired;
     }
 
     public static int currentWorkerIndex() {
@@ -61,29 +75,60 @@ public final class RegionWorkers {
             ? configured
             : Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
 
+        Session current = new Session();
+        session = current;
+        tasks = new TaskTracker();
         AtomicInteger counter = new AtomicInteger();
-        ThreadFactory factory = runnable -> new WorkerThread(runnable, counter.getAndIncrement());
+        ThreadFactory factory = runnable -> {
+            int index = counter.getAndIncrement();
+            return new WorkerThread(runnable, "tessellate-region-" + index, index, current);
+        };
         pool = Executors.newFixedThreadPool(poolSize, factory);
+        // Barrier workers share index numbers with the async ones; the index only picks a colour.
+        AtomicInteger barrierCounter = new AtomicInteger();
+        ThreadFactory barrierFactory = runnable -> {
+            int index = barrierCounter.getAndIncrement();
+            return new WorkerThread(runnable, "tessellate-barrier-" + index, index, current);
+        };
+        barrierPool = Executors.newFixedThreadPool(poolSize, barrierFactory);
         LOGGER.info("tessellate: started {} region worker thread(s)", poolSize);
     }
 
-    public static synchronized void stop() {
+    public static void stop() {
+        stop(10);
+    }
+
+    // stageSeconds bounds each of the two shutdown waits.
+    static synchronized void stop(long stageSeconds) {
         if (pool == null) {
             return;
         }
         pool.shutdown();
+        barrierPool.shutdown();
         try {
-            if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
+            if (!awaitTermination(stageSeconds)) {
                 pool.shutdownNow();
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    LOGGER.warn("tessellate: region workers did not shut down within 20s");
+                barrierPool.shutdownNow();
+                if (!awaitTermination(stageSeconds)) {
+                    LOGGER.warn("tessellate: region workers did not shut down within {}s; "
+                        + "work they queue from now on is dropped", stageSeconds * 2);
                 }
             }
         } catch (InterruptedException e) {
             pool.shutdownNow();
+            barrierPool.shutdownNow();
             Thread.currentThread().interrupt();
         }
+        session.retired = true;
         pool = null;
+        barrierPool = null;
+    }
+
+    private static boolean awaitTermination(long seconds) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        boolean done = pool.awaitTermination(seconds, TimeUnit.SECONDS);
+        long left = Math.max(0L, deadline - System.nanoTime());
+        return barrierPool.awaitTermination(left, TimeUnit.NANOSECONDS) && done;
     }
 
     public static int poolSize() {
@@ -94,14 +139,11 @@ public final class RegionWorkers {
         return pool != null && !pool.isShutdown();
     }
 
-    // Submits a region tick without waiting for it.
-    //
-    // This is what actually isolates. There is no barrier, so a region that overruns its 50 ms
-    // slot simply does not get a new task until it finishes, while every other region continues to
-    // be given one every tick. The staged mode below cannot do this: with a barrier, one slow
-    // region holds the whole server, which is measurably worse than ticking serially.
+    // No barrier: a region that overruns just gets no new task until it finishes, while the others
+    // keep ticking. With runAllAndWait, one slow region holds up the whole server.
     public static void submit(Runnable task, java.util.function.Consumer<Throwable> onFailure) {
-        TASKS.started();
+        TaskTracker tracker = tasks;
+        tracker.started();
         try {
             pool.execute(() -> {
                 try {
@@ -109,34 +151,39 @@ public final class RegionWorkers {
                 } catch (Throwable t) {
                     onFailure.accept(t);
                 } finally {
-                    TASKS.finished();
+                    tracker.finished();
                 }
             });
-        } catch (RuntimeException e) {
-            TASKS.finished();
+        } catch (RuntimeException | Error e) {
+            // execute() starts threads lazily and can throw OutOfMemoryError too. The task never
+            // ran, and leaving it counted would hang the next awaitIdle().
+            tracker.finished();
             throw e;
         }
     }
 
-    // How many region tasks are currently dispatched or running.
     public static int activeTasks() {
-        return TASKS.active();
+        return tasks.active();
     }
 
-    // True when a region task is in flight, so anything the main thread touches now is racing it.
-    //
-    // Used by the entity-section diagnostic to name the main-thread caller that mutates entity
-    // storage underneath a worker, which is the concrete thing blocking async isolation.
     public static boolean anyTaskInFlight() {
-        return TASKS.active() > 0;
+        return tasks.active() > 0;
     }
 
-    // Waits for all independently submitted region tasks to finish. Main thread only.
+    // Barrier ticks run every region without claiming it. Async mode can switch off mid-session
+    // (e.g. a fallback), and without this a leftover async task and the barrier tick would tick the
+    // same region at once.
+    public static void awaitAsyncTasks() {
+        if (anyTaskInFlight()) {
+            awaitIdle();
+        }
+    }
+
     public static void awaitIdle() {
         if (isWorkerThread()) {
             throw new IllegalStateException("a region worker cannot wait for the region pool");
         }
-        TASKS.awaitIdle();
+        tasks.awaitIdle();
     }
 
     // JDK-only so the wait invariant remains unit-testable without a Minecraft runtime.
@@ -175,7 +222,6 @@ public final class RegionWorkers {
         }
     }
 
-    // Runs region tasks in parallel but keeps the entity-phase barrier.
     public static void runAllAndWait(List<Runnable> tasks) {
         if (tasks.isEmpty()) {
             return;
@@ -203,7 +249,7 @@ public final class RegionWorkers {
 
     private static void submitAndCountDown(Runnable task, CountDownLatch latch,
                                             List<Throwable> failures) {
-        pool.execute(() -> {
+        barrierPool.execute(() -> {
             try {
                 task.run();
             } catch (Throwable failure) {
