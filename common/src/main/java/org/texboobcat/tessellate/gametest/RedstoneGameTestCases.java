@@ -52,8 +52,7 @@ public final class RedstoneGameTestCases {
             Blocks.REPEATER.defaultBlockState().setValue(RepeaterBlock.FACING, Direction.WEST));
         chunk.setBlockState(target.below(), Blocks.STONE.defaultBlockState(), false);
         level.getChunkAt(source).setBlockState(source, Blocks.REDSTONE_BLOCK.defaultBlockState(), false);
-        index.onChunkStatusChange(new ChunkPos(source).toLong(), true);
-        index.tick();
+        claimSyntheticOwner(index, new ChunkPos(source));
         var ticks = (RegionalLevelTicks<Block>) level.getBlockTicks();
         ticks.reconcile(index);
         helper.assertTrue(index.regionForChunk(new ChunkPos(source)) != null, "source has no owner");
@@ -82,6 +81,61 @@ public final class RedstoneGameTestCases {
         helper.succeed();
     }
 
+    public static void devModeCatchesCrossRegionWrites(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        helper.assertTrue(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+                .getTag(org.texboobcat.tessellate.region.MainThreadTypes.ENTITY_TAG).isPresent()
+            && net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE
+                .getTag(org.texboobcat.tessellate.region.MainThreadTypes.BLOCK_ENTITY_TAG).isPresent(),
+            "tessellate:main_thread tags were not loaded");
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        BlockPos first = fixture(level, origin, 640);
+        BlockPos second = fixture(level, origin, 768);
+        helper.startSequence().thenWaitUntil(() -> helper.assertTrue(
+            fixtureOwned(level, first) && fixtureOwned(level, second),
+            "waiting for dev-mode owners: " + fixtureOwnership(level, first) + "; "
+                + fixtureOwnership(level, second)))
+        .thenExecute(() -> {
+            BlockPos foreign = second.above(3);
+            BlockPos own = first.above(3);
+            BlockState before = level.getBlockState(foreign);
+            String[] caught = {null};
+            boolean devMode = org.texboobcat.tessellate.Config.devMode;
+            org.texboobcat.tessellate.Config.devMode = true;
+            try {
+                worker(level, first, () -> {
+                    try {
+                        level.setBlock(foreign, Blocks.GOLD_BLOCK.defaultBlockState(), 3);
+                    } catch (org.texboobcat.tessellate.guard.RegionViolationException expected) {
+                        caught[0] = expected.getMessage();
+                    }
+                    level.setBlock(own, Blocks.GOLD_BLOCK.defaultBlockState(), 3);
+                });
+            } finally {
+                org.texboobcat.tessellate.Config.devMode = devMode;
+            }
+            helper.assertTrue(caught[0] != null && caught[0].contains("executeOnRegion"),
+                "cross-region write was not caught: " + caught[0]);
+            helper.assertTrue(level.getBlockState(foreign).equals(before), "rejected write still landed");
+            helper.assertTrue(level.getBlockState(own).is(Blocks.GOLD_BLOCK), "owned write was blocked");
+            helper.assertTrue(RegionTracker.parallelAllowed(), "dev-mode check caused a serial fallback");
+            RegionTracker.violations().clear();
+            level.setBlock(own, Blocks.AIR.defaultBlockState(), 3);
+            release(level, first);
+            release(level, second);
+        }).thenSucceed();
+    }
+
+    // The chunk is not entity-ticking in vanilla, so the transition is synthetic. If this tick is
+    // the periodic verify, verify rightly reverts it against vanilla's map before topology applies.
+    // Verify resets its counter, so the second attempt cannot hit it again.
+    private static void claimSyntheticOwner(LevelRegionIndex index, ChunkPos chunk) {
+        for (int attempt = 0; attempt < 2 && index.regionForChunk(chunk) == null; attempt++) {
+            index.onChunkStatusChange(chunk.toLong(), true);
+            index.tick();
+        }
+    }
+
     private static void checkPreflightRebinding(GameTestHelper helper, ServerLevel level, BlockPos pos,
                                                RegionalLevelTicks<Block> ticks) {
         var chunkTicks = (net.minecraft.world.ticks.LevelChunkTicks<Block>) level.getChunkAt(pos).getBlockTicks();
@@ -104,7 +158,9 @@ public final class RedstoneGameTestCases {
         BlockPos first = fixture(level, origin, 384);
         BlockPos second = fixture(level, origin, 512);
         helper.startSequence().thenWaitUntil(() -> {
-            helper.assertTrue(fixtureOwned(level, first) && fixtureOwned(level, second), "waiting for torch owners");
+            helper.assertTrue(fixtureOwned(level, first) && fixtureOwned(level, second),
+                "waiting for torch owners: " + fixtureOwnership(level, first) + "; "
+                    + fixtureOwnership(level, second));
         }).thenExecute(() -> {
             RegionTracker.quiesceAndDrain();
             long pending = DeferredMainThreadWork.pendingCount();
@@ -209,7 +265,8 @@ public final class RedstoneGameTestCases {
         BlockPos parallel = fixture(level, origin, 256);
         helper.startSequence().thenWaitUntil(() -> {
             helper.assertTrue(fixtureOwned(level, serial) && fixtureOwned(level, parallel),
-                "waiting for redstone region owners");
+                "waiting for redstone region owners: " + fixtureOwnership(level, serial) + "; "
+                    + fixtureOwnership(level, parallel));
         }).thenExecute(() -> {
             long misses = RegionTracker.unavailableChunks();
             for (int cycle = 0; cycle < 4; cycle++) {
@@ -233,6 +290,28 @@ public final class RedstoneGameTestCases {
         }).thenSucceed();
     }
 
+    // Why a fixture is not owned yet, for the timeout message: per chunk, the tick container's
+    // owner id (-1 unowned, -2 not loaded), the regionizer's region and entity-ticking status.
+    private static String fixtureOwnership(ServerLevel level, BlockPos base) {
+        var index = RegionTracker.index(level);
+        var center = new ChunkPos(base);
+        var ticks = (RegionalLevelTicks<?>) level.getBlockTicks();
+        StringBuilder out = new StringBuilder("fixture " + center + " topology="
+            + index.topologyVersion() + " [");
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                long chunk = ChunkPos.asLong(center.x + x, center.z + z);
+                var region = index.regionizer().regionForChunkLong(chunk);
+                out.append(' ').append(x).append(',').append(z).append(":ticks=")
+                    .append(ticks.ownerIdOf(chunk)).append("/region=")
+                    .append(region == null ? "none" : region.id()).append("/entityTicking=")
+                    .append(level.getChunkSource().chunkMap.getDistanceManager()
+                        .inEntityTickingRange(chunk));
+            }
+        }
+        return out.append(" ]").toString();
+    }
+
     private static boolean fixtureOwned(ServerLevel level, BlockPos base) {
         var index = RegionTracker.index(level);
         var center = new ChunkPos(base);
@@ -254,6 +333,13 @@ public final class RedstoneGameTestCases {
         for (int x = -1; x <= 1; x++) {
             for (int z = -1; z <= 1; z++) {
                 level.setChunkForced(center.x + x, center.z + z, true);
+            }
+        }
+        // Entity ticking also needs the two-chunk ring around the forced area at FULL. Left to
+        // async worldgen, that ring can outlast the tick-counted wait: after this blocking setup
+        // the server runs catch-up ticks back to back, and 400 ticks pass in about two seconds.
+        for (int x = -3; x <= 3; x++) {
+            for (int z = -3; z <= 3; z++) {
                 level.getChunk(center.x + x, center.z + z);
             }
         }

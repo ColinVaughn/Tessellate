@@ -1,5 +1,6 @@
 package org.texboobcat.tessellate.region;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
@@ -60,22 +61,20 @@ public final class ParallelNaturalSpawner {
     private static final class Pending implements AutoCloseable {
         private final State state;
         private final Mob mob;
-        private final BlockPos pos;
         private final NaturalSpawnReservations.Reservation caps;
         private boolean committed;
 
-        private Pending(State state, Mob mob, BlockPos pos,
-                        NaturalSpawnReservations.Reservation caps) {
+        private Pending(State state, Mob mob, NaturalSpawnReservations.Reservation caps) {
             this.state = state;
             this.mob = mob;
-            this.pos = pos;
             this.caps = caps;
         }
 
+        // A spawn hook (NeoForge's FinalizeSpawn) may legitimately move the mob; the reservation
+        // stays charged where it was admitted, as vanilla's counts were taken there too.
         private void commit(Mob spawned) {
-            if (spawned != this.mob || !spawned.blockPosition().equals(this.pos)) {
-                throw new IllegalStateException(
-                    "a natural-spawn hook moved or replaced the reserved mob");
+            if (spawned != this.mob) {
+                throw new IllegalStateException("a natural-spawn hook replaced the reserved mob");
             }
             this.caps.commit();
             this.committed = true;
@@ -140,12 +139,15 @@ public final class ParallelNaturalSpawner {
         }
 
         private void collectEntitySnapshots(Iterable<Entity> entities, int[][] initialLocal) {
+            // Mobs cluster, so most share a chunk; vanilla's LocalMobCapCalculator caches the same.
+            Long2ObjectOpenHashMap<int[]> nearbyByChunk = new Long2ObjectOpenHashMap<>();
             for (Entity entity : entities) {
-                addEntitySnapshot(entity, initialLocal);
+                addEntitySnapshot(entity, initialLocal, nearbyByChunk);
             }
         }
 
-        private void addEntitySnapshot(Entity entity, int[][] initialLocal) {
+        private void addEntitySnapshot(Entity entity, int[][] initialLocal,
+                                       Long2ObjectOpenHashMap<int[]> nearbyByChunk) {
             if (isPersistentMob(entity)) {
                 return;
             }
@@ -160,7 +162,11 @@ public final class ParallelNaturalSpawner {
             }
             addCharge(entity, pos, chunk);
             if (entity instanceof Mob) {
-                addLocalMob(category, pos, initialLocal);
+                int[] nearby = nearbyByChunk.computeIfAbsent(ChunkPos.asLong(pos),
+                    key -> playersNear(new ChunkPos(key)));
+                for (int player : nearby) {
+                    initialLocal[player][category.ordinal()]++;
+                }
             }
         }
 
@@ -176,11 +182,6 @@ public final class ParallelNaturalSpawner {
             }
         }
 
-        private void addLocalMob(MobCategory category, BlockPos pos, int[][] initialLocal) {
-            for (int player : playersNear(new ChunkPos(pos))) {
-                initialLocal[player][category.ordinal()]++;
-            }
-        }
 
         private static int[] ceilings(int[] initial, int[] limits) {
             int[] ceilings = new int[initial.length];
@@ -191,7 +192,7 @@ public final class ParallelNaturalSpawner {
         }
 
         private boolean canSpawnForCategory(MobCategory category, ChunkPos chunk) {
-            return this.caps.canReserve(category.ordinal(), playersNear(chunk));
+            return this.caps.canReserve(category.ordinal(), session().playersNear(this, chunk));
         }
 
         private boolean canSpawn(EntityType<?> type, BlockPos pos, ChunkAccess chunk) {
@@ -200,6 +201,10 @@ public final class ParallelNaturalSpawner {
             session.candidate = new Candidate(type, pos.immutable(),
                 cost == null ? 0.0 : cost.charge(),
                 cost == null ? Double.POSITIVE_INFINITY : cost.energyBudget());
+            // Most mobs carry no spawn cost; skip the lock every spawn worker shares.
+            if (session.candidate.charge() == 0.0) {
+                return true;
+            }
             synchronized (this.caps) {
                 return potentialAllows(session.candidate);
             }
@@ -207,6 +212,9 @@ public final class ParallelNaturalSpawner {
 
         private boolean reserve(Mob mob) {
             Session session = session();
+            // A spawn cancelled after its reservation (a FinalizeSpawn veto) never reaches
+            // afterSpawn; release it instead of leaking its cap slot for the rest of the tick.
+            session.releasePending();
             Candidate candidate = session.candidate;
             BlockPos pos = mob.blockPosition();
             if (candidate == null || candidate.type() != mob.getType()
@@ -222,7 +230,7 @@ public final class ParallelNaturalSpawner {
             }
 
             int category = mob.getType().getCategory().ordinal();
-            int[] nearby = playersNear(new ChunkPos(pos));
+            int[] nearby = session.playersNear(this, new ChunkPos(pos));
             Candidate admitted = candidate;
             Charge charge = new Charge(pos.immutable(), candidate.charge());
             NaturalSpawnReservations.Reservation reservation = this.caps.tryReserve(
@@ -237,7 +245,7 @@ public final class ParallelNaturalSpawner {
                 REJECTED.increment();
                 return false;
             }
-            session.pending = new Pending(this, mob, pos.immutable(), reservation);
+            session.pending = new Pending(this, mob, reservation);
             session.candidate = null;
             RESERVED.increment();
             int outstanding = OUTSTANDING.incrementAndGet();
@@ -258,6 +266,9 @@ public final class ParallelNaturalSpawner {
         }
 
         private int[] playersNear(ChunkPos chunk) {
+            if (this.players.isEmpty()) {
+                return NO_PLAYERS;
+            }
             double centerX = chunk.getMinBlockX() + 8.0;
             double centerZ = chunk.getMinBlockZ() + 8.0;
             int[] scratch = new int[this.players.size()];
@@ -300,6 +311,9 @@ public final class ParallelNaturalSpawner {
         private Candidate candidate;
         @Nullable
         private Pending pending;
+        private long nearbyChunk;
+        @Nullable
+        private int[] nearbyPlayers;
 
         private Session(State state) {
             this.state = state;
@@ -328,17 +342,32 @@ public final class ParallelNaturalSpawner {
             this.entityAdds.clear();
         }
 
-        @Override
-        public void close() {
+        // A session spawns for one chunk, asking about it once per category and once per mob.
+        private int[] playersNear(State state, ChunkPos chunk) {
+            long key = chunk.toLong();
+            if (this.nearbyPlayers == null || this.nearbyChunk != key) {
+                this.nearbyChunk = key;
+                this.nearbyPlayers = state.playersNear(chunk);
+            }
+            return this.nearbyPlayers;
+        }
+
+        private void releasePending() {
             if (this.pending != null) {
                 this.pending.close();
                 this.pending = null;
             }
             this.entityAdds.clear();
         }
+
+        @Override
+        public void close() {
+            releasePending();
+        }
     }
 
     private static final ThreadLocal<Session> CURRENT = new ThreadLocal<>();
+    private static final int[] NO_PLAYERS = new int[0];
     private static final LongAdder SNAPSHOTS = new LongAdder();
     private static final LongAdder RESERVED = new LongAdder();
     private static final LongAdder COMMITTED = new LongAdder();
@@ -351,6 +380,7 @@ public final class ParallelNaturalSpawner {
     private static volatile boolean parallelAllowed = true;
     @Nullable
     private static volatile String degradeReason;
+    private static volatile boolean forcedSerial;
 
     private ParallelNaturalSpawner() {
     }
@@ -437,7 +467,18 @@ public final class ParallelNaturalSpawner {
         if (parallelAllowed) {
             parallelAllowed = false;
             degradeReason = reason;
+            forcedSerial = true;
         }
+    }
+
+    // Dev mode counterpart of RegionTracker.resetDegradedSerial.
+    public static synchronized boolean resetDegradedSerial() {
+        if (parallelAllowed || forcedSerial) {
+            return false;
+        }
+        parallelAllowed = true;
+        degradeReason = null;
+        return true;
     }
 
     public static Stats stats() {
@@ -458,6 +499,7 @@ public final class ParallelNaturalSpawner {
         PEAK_OUTSTANDING.set(0);
         parallelAllowed = true;
         degradeReason = null;
+        forcedSerial = false;
         CURRENT.remove();
     }
 

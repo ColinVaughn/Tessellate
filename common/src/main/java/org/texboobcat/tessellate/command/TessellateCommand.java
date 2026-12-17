@@ -24,20 +24,18 @@ import org.texboobcat.tessellate.region.RegionWorkers;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-// Inspection commands.
-//
-// /tessellate regions is the visible proof that partitioning matches the world; it is what
-// the region benchmark checks before measuring anything.
 public final class TessellateCommand {
 
     private static final int MAX_REGIONS_SHOWN = 8;
     private static final int MAX_VIOLATION_SITES_SHOWN = 10;
-    private static final Set<UUID> VISUALIZERS = new HashSet<>();
+    // Concurrent: a command block's scheduled tick can run /tessellate on a region worker while
+    // the main thread iterates this set in tickVisualization.
+    private static final Set<UUID> VISUALIZERS = ConcurrentHashMap.newKeySet();
     private static final DustParticleOptions CHUNK_PARTICLE = dust(1.0F, 1.0F, 1.0F);
     private static final DustParticleOptions IDLE_PARTICLE = dust(0.45F, 0.45F, 0.45F);
     private static final DustParticleOptions[] WORKER_PARTICLES = {
@@ -65,6 +63,8 @@ public final class TessellateCommand {
                 .executes(ctx -> violations(ctx.getSource()))
                 .then(Commands.literal("clear")
                     .executes(ctx -> clearViolations(ctx.getSource()))))
+            .then(CompatCommand.compat())
+            .then(CompatCommand.fallback())
             .then(Commands.literal("phases")
                 .executes(ctx -> phases(ctx.getSource())))
             .then(Commands.literal("visualize")
@@ -374,7 +374,7 @@ public final class TessellateCommand {
 
     // Modded clients get the GPU overlay; unmodified clients retain native particles.
     public static void tickVisualization(ServerLevel level) {
-        if (VISUALIZERS.isEmpty() || level.getGameTime() % 10 != 0) {
+        if (VISUALIZERS.isEmpty() || level.getServer().getTickCount() % 10 != 0) {
             return;
         }
         LevelRegionIndex index = RegionTracker.index(level);
@@ -382,10 +382,24 @@ public final class TessellateCommand {
             return;
         }
         for (ServerPlayer player : level.players()) {
-            if (VISUALIZERS.contains(player.getUUID())) {
-                visualize(index, player);
+            if (!VISUALIZERS.contains(player.getUUID())) {
+                continue;
             }
+            // The overlay reveals where every player is, so it stops if operator rights are lost.
+            if (!player.hasPermissions(2)) {
+                VISUALIZERS.remove(player.getUUID());
+                if (NetworkManager.canPlayerReceive(player, RegionVisualizationPayload.TYPE)) {
+                    NetworkManager.sendToPlayer(player, RegionVisualizationPayload.disabled());
+                }
+                continue;
+            }
+            visualize(index, player);
         }
+    }
+
+    // Visualization is per server session; an integrated server reopened later starts clean.
+    public static void clearVisualizers() {
+        VISUALIZERS.clear();
     }
 
     private static void visualize(LevelRegionIndex index, ServerPlayer player) {

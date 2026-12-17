@@ -3,7 +3,9 @@ package org.texboobcat.tessellate.region;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.api.TessellateApi;
 
@@ -19,21 +21,37 @@ public final class CompatibilityTicks {
     private CompatibilityTicks() {
     }
 
+    // Runs for every entity on every tick, so the common path builds no lambdas.
     public static void tickEntity(Entity entity, Consumer<Entity> consumer) {
-        Runnable tick = () -> runEntityTick(() -> {
-            try {
-                consumer.accept(entity);
-            } catch (RuntimeException | Error failure) {
-                if (RegionWorkers.isWorkerThread()) {
-                    String entityTypeId = BuiltInRegistries.ENTITY_TYPE.getKey(
-                        entity.getType()).toString();
-                    throw entityTickFailure(entityTypeId, failure);
-                }
-                throw failure;
+        if (RegionWorkers.isWorkerThread()
+            && TessellateApi.requiresMainThreadEntityTick(entity.getType())) {
+            DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY,
+                () -> serializedEntityTick(entity, consumer));
+            return;
+        }
+        serializedEntityTick(entity, consumer);
+    }
+
+    private static void serializedEntityTick(Entity entity, Consumer<Entity> consumer) {
+        if (!Config.serializeEntityTicks && !remoteEntitySerialization) {
+            acceptEntityTick(entity, consumer);
+            return;
+        }
+        synchronized (ENTITY_TICK_LOCK) {
+            acceptEntityTick(entity, consumer);
+        }
+    }
+
+    private static void acceptEntityTick(Entity entity, Consumer<Entity> consumer) {
+        try {
+            consumer.accept(entity);
+        } catch (RuntimeException | Error failure) {
+            if (RegionWorkers.isWorkerThread()) {
+                String entityTypeId = BuiltInRegistries.ENTITY_TYPE.getKey(
+                    entity.getType()).toString();
+                throw entityTickFailure(entityTypeId, failure);
             }
-        });
-        if (!deferEntity(entity.getType(), tick)) {
-            tick.run();
+            throw failure;
         }
     }
 
@@ -82,8 +100,8 @@ public final class CompatibilityTicks {
     }
 
     static boolean deferEntity(EntityType<?> type, Runnable tick) {
-        if (!TessellateApi.requiresMainThreadEntityTick(type)
-            || !RegionWorkers.isWorkerThread()) {
+        if (!RegionWorkers.isWorkerThread()
+            || !TessellateApi.requiresMainThreadEntityTick(type)) {
             return false;
         }
         DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY, tick);
@@ -91,25 +109,21 @@ public final class CompatibilityTicks {
     }
 
     public static boolean deferBlockEntity(BlockEntityType<?> type, Runnable tick) {
-        if (!TessellateApi.requiresMainThreadBlockEntityTick(type)
-            || !RegionWorkers.isWorkerThread()) {
+        if (!RegionWorkers.isWorkerThread()
+            || !TessellateApi.requiresMainThreadBlockEntityTick(type)) {
             return false;
         }
         DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY, tick);
         return true;
     }
 
-    public static void tickBlockEntity(BlockEntityType<?> type, Runnable tick) {
-        try {
-            tick.run();
-        } catch (RuntimeException | Error failure) {
-            if (RegionWorkers.isWorkerThread()) {
-                String blockEntityTypeId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type)
-                    .toString();
-                throw blockEntityTickFailure(blockEntityTypeId, failure);
-            }
-            throw failure;
-        }
+    // Resolved only once a tick has failed, keeping the lookup off the per-tick path.
+    public static RuntimeException blockEntityTickFailure(@Nullable BlockEntity blockEntity,
+                                                          TickingBlockEntity ticker,
+                                                          Throwable failure) {
+        String blockEntityTypeId = blockEntity == null ? ticker.getType()
+            : String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(blockEntity.getType()));
+        return blockEntityTickFailure(blockEntityTypeId, failure);
     }
 
     private static final class TickFailure extends RuntimeException {

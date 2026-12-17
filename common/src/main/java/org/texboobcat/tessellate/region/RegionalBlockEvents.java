@@ -133,7 +133,7 @@ public final class RegionalBlockEvents {
         // A piston can push twelve blocks and inspect the block after them.
         if (event.block() instanceof net.minecraft.world.level.block.piston.PistonBaseBlock
             && !RedstoneUpdates.canRun(this.level, event.pos(), 16)) {
-            RedstoneUpdates.defer(() -> {
+            RedstoneUpdates.defer(this.level, event.pos(), 16, () -> {
                 List<BlockEventData> retry = new ArrayList<>();
                 process(event, queueId, retry);
                 retry.forEach(this::add);

@@ -194,7 +194,7 @@ create table if not exists public.tessellate_entity_compatibility_rules (
     updated_at timestamptz not null default now(),
     primary key (mod_id, mod_version, loader, entity_type_id),
     constraint compatibility_rule_mod_id check (
-        mod_id ~ '^[a-z][a-z0-9_]{1,63}$'
+        mod_id ~ '^[a-z][a-z0-9_-]{1,63}$'
     ),
     constraint compatibility_rule_mod_version check (
         length(mod_version) between 1 and 128
@@ -210,6 +210,13 @@ create table if not exists public.tessellate_entity_compatibility_rules (
         coalesce(length(reason), 0) <= 512
     )
 );
+
+-- Fabric mod IDs may contain '-'. Re-applied so tables created by an older version of this
+-- file pick up the wider check.
+alter table public.tessellate_entity_compatibility_rules
+    drop constraint if exists compatibility_rule_mod_id;
+alter table public.tessellate_entity_compatibility_rules
+    add constraint compatibility_rule_mod_id check (mod_id ~ '^[a-z][a-z0-9_-]{1,63}$');
 
 create index if not exists tessellate_entity_rules_mod
     on public.tessellate_entity_compatibility_rules (mod_id, enabled);
@@ -239,7 +246,7 @@ create table if not exists public.tessellate_mod_compatibility_rules (
     updated_at timestamptz not null default now(),
     primary key (mod_id, mod_version, loader, action, target_id),
     constraint compatibility_mod_rule_mod_id check (
-        mod_id ~ '^[a-z][a-z0-9_]{1,63}$'
+        mod_id ~ '^[a-z][a-z0-9_-]{1,63}$'
     ),
     constraint compatibility_mod_rule_version check (
         length(mod_version) between 1 and 128
@@ -265,6 +272,11 @@ create table if not exists public.tessellate_mod_compatibility_rules (
         coalesce(length(reason), 0) <= 512
     )
 );
+
+alter table public.tessellate_mod_compatibility_rules
+    drop constraint if exists compatibility_mod_rule_mod_id;
+alter table public.tessellate_mod_compatibility_rules
+    add constraint compatibility_mod_rule_mod_id check (mod_id ~ '^[a-z][a-z0-9_-]{1,63}$');
 
 create index if not exists tessellate_mod_rules_mod
     on public.tessellate_mod_compatibility_rules (mod_id, enabled);

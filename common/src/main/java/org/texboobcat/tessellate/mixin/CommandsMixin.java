@@ -7,6 +7,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import org.spongepowered.asm.mixin.Mixin;
 import org.texboobcat.tessellate.Config;
+import org.texboobcat.tessellate.region.CommandReplays;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
@@ -24,6 +25,13 @@ public abstract class CommandsMixin {
                     RegionTracker.quiesceAndDrain();
                     original.call(parsed, command);
                 });
+            return;
+        }
+        if (Config.regionsEnabled) {
+            // A worker reaching here (a mod running a command from a tick) would otherwise run
+            // it against regions other workers are still ticking.
+            Commands self = (Commands) (Object) this;
+            CommandReplays.defer(() -> self.performCommand(parsed, command));
             return;
         }
         original.call(parsed, command);

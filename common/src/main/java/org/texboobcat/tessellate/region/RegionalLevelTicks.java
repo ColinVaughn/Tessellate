@@ -113,7 +113,10 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
                 currentIndex.levelKey(), owned.regionId(), () -> this.schedule(tick));
             return;
         }
-        locked(owned.ticks(), () -> owned.ticks().schedule(tick));
+        // The hot calls lock inline rather than through locked(), so they never allocate a lambda.
+        synchronized (owned.ticks()) {
+            owned.ticks().schedule(tick);
+        }
     }
 
     @Override
@@ -127,8 +130,18 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
     @Override
     public boolean hasScheduledTick(BlockPos pos, T type) {
         OwnedContainer<T> owned = this.containers.get(ChunkPos.asLong(pos));
-        return owned != null && queryIsLocal(owned) && locked(owned.ticks(),
-            () -> owned.ticks().hasScheduledTick(pos, type));
+        if (owned == null || !queryIsLocal(owned)) {
+            return false;
+        }
+        synchronized (owned.ticks()) {
+            return owned.ticks().hasScheduledTick(pos, type);
+        }
+    }
+
+    /** Diagnostics: the region that owns a chunk's container, -1 if unowned, -2 if none loaded. */
+    public int ownerIdOf(long chunkPos) {
+        OwnedContainer<T> owned = this.containers.get(chunkPos);
+        return owned == null ? -2 : owned.regionId();
     }
 
     /** Non-reporting preflight before a worker enters a callback that may query ticks. */
@@ -140,8 +153,12 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
     @Override
     public boolean willTickThisTick(BlockPos pos, T type) {
         OwnedContainer<T> owned = this.containers.get(ChunkPos.asLong(pos));
-        return owned != null && queryIsLocal(owned) && locked(owned.ticks(),
-            () -> owned.ticks().willTickThisTick(pos, type));
+        if (owned == null || !queryIsLocal(owned)) {
+            return false;
+        }
+        synchronized (owned.ticks()) {
+            return owned.ticks().willTickThisTick(pos, type);
+        }
     }
 
     @Override

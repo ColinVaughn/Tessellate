@@ -4,6 +4,7 @@
   "package": "org.texboobcat.tessellate.fabric.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "FabricApiLookupCacheLockMixin",
     "FabricEntityEnterSectionMixin"
   ],
   "client": [],

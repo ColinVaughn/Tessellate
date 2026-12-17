@@ -222,6 +222,82 @@ public final class RegionalChunkGameTestCases {
     }
 
     public static void compatibilityApiRunsOnLiveOwners(GameTestHelper helper) {
+        BlockPos farCorner = new BlockPos(2, 2, 2);
+        forceTestArea(helper, farCorner);
+        helper.startSequence()
+            .thenWaitUntil(() -> assertAreaEntityTicking(helper, farCorner, "compat test area"))
+            .thenExecute(() -> compatibilityApiRunsOnLiveOwnersBody(helper));
+    }
+
+    public static void entityAndFutureApiReachOwners(GameTestHelper helper) {
+        BlockPos farCorner = new BlockPos(2, 2, 2);
+        forceTestArea(helper, farCorner);
+        helper.startSequence()
+            .thenWaitUntil(() -> assertAreaEntityTicking(helper, farCorner, "entity API test area"))
+            .thenExecute(() -> entityAndFutureApiReachOwnersBody(helper));
+    }
+
+    private static void entityAndFutureApiReachOwnersBody(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos relative = new BlockPos(1, 2, 1);
+        BlockPos pos = helper.absolutePos(relative);
+        LevelRegionIndex index = RegionTracker.index(level);
+        helper.assertTrue(index != null, "test level has no region index");
+        index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(pos));
+        helper.assertTrue(index.regionForChunk(new net.minecraft.world.level.ChunkPos(pos)) != null,
+            "test chunk has no region owner");
+
+        Entity stand = helper.spawn(EntityType.ARMOR_STAND, relative);
+        Entity removed = helper.spawn(EntityType.ARMOR_STAND, relative);
+        removed.discard();
+        AtomicBoolean entityRan = new AtomicBoolean();
+        AtomicBoolean entityOwned = new AtomicBoolean();
+        AtomicBoolean removedRan = new AtomicBoolean();
+        AtomicBoolean drainedAfterRemoved = new AtomicBoolean();
+        String[] entityRanIn = {"never"};
+        // The position has an owner, so the work must run in its scope, not a main-thread fallback.
+        java.util.function.BooleanSupplier owns = () -> TessellateApi.isRegionThread()
+            && TessellateApi.ownsCurrentRegion(level, pos);
+
+        TessellateApi.executeOnEntity(stand, entity -> {
+            entityOwned.set(owns.getAsBoolean() && entity == stand);
+            Region bound = RegionThreadContext.current();
+            entityRanIn[0] = "bound=" + (bound == null ? "none" : "region#" + bound.id())
+                + " thread=" + Thread.currentThread().getName();
+            entityRan.set(true);
+        });
+        TessellateApi.executeOnEntity(removed, entity -> removedRan.set(true));
+        // Work for one position runs in submission order, so once this has run the removed
+        // entity's task has had its chance to run too.
+        TessellateApi.executeOnRegion(level, pos, () -> drainedAfterRemoved.set(true));
+        java.util.concurrent.CompletableFuture<Boolean> onRegion =
+            TessellateApi.supplyOnRegion(level, pos, owns::getAsBoolean);
+        java.util.concurrent.CompletableFuture<Boolean> onMain =
+            TessellateApi.supplyOnMainThread(level, pos, () -> level.getServer().isSameThread());
+        java.util.concurrent.CompletableFuture<Object> failing =
+            TessellateApi.supplyOnRegion(level, pos, () -> {
+                throw new IllegalStateException("expected by the test");
+            });
+
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(entityRan.get() && drainedAfterRemoved.get()
+                    && onRegion.isDone() && onMain.isDone() && failing.isDone(),
+                "entity and future API work has not run yet"))
+            .thenExecute(() -> {
+                helper.assertTrue(entityOwned.get(),
+                    "executeOnEntity ran outside the entity's owner: ran " + entityRanIn[0]);
+                helper.assertFalse(removedRan.get(), "executeOnEntity ran for a removed entity");
+                helper.assertTrue(onRegion.join(), "supplyOnRegion ran outside the owner");
+                helper.assertTrue(onMain.join(), "supplyOnMainThread ran off the main thread");
+                helper.assertTrue(failing.isCompletedExceptionally(),
+                    "a throwing supplier did not complete its future exceptionally");
+                index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(pos));
+                stand.discard();
+            })
+            .thenSucceed();
+    }
+
+    private static void compatibilityApiRunsOnLiveOwnersBody(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         LevelRegionIndex index = RegionTracker.index(level);
         BlockPos regionPos = helper.absolutePos(new BlockPos(1, 2, 1));
@@ -240,17 +316,31 @@ public final class RegionalChunkGameTestCases {
         AtomicBoolean entityMainThread = new AtomicBoolean();
         MainThreadBoundaries.Snapshot[] blockEntityBefore = new MainThreadBoundaries.Snapshot[1];
 
+        String[] ranIn = {"never"};
         TessellateApi.executeOnRegion(level, regionPos, () -> {
             regionOwned.set(TessellateApi.isRegionThread()
                 && TessellateApi.ownsCurrentRegion(level, regionPos));
+            Region bound = RegionThreadContext.current();
+            Region owner = index.regionForChunk(new net.minecraft.world.level.ChunkPos(regionPos));
+            ranIn[0] = "bound=" + (bound == null ? "none" : "region#" + bound.id())
+                + " owner=" + (owner == null ? "none" : "region#" + owner.id())
+                + " thread=" + Thread.currentThread().getName();
             level.setBlockAndUpdate(regionPos, Blocks.EMERALD_BLOCK.defaultBlockState());
             regionExecuted.set(true);
         });
 
+        // No tick bound: the target region is skipped while it is still running or while nearby
+        // chunk loading blocks its topology, and test-area loading does both.
         helper.startSequence()
-            .thenExecuteAfter(5, () -> {
-                helper.assertTrue(regionExecuted.get() && regionOwned.get(),
-                    "executeOnRegion ran without the target ownership scope");
+            .thenWaitUntil(() -> helper.assertTrue(regionExecuted.get(),
+                "executeOnRegion work has not run yet; queued for region#" + region.id()))
+            .thenExecute(() -> {
+                Region ownerNow = index.regionForChunk(
+                    new net.minecraft.world.level.ChunkPos(regionPos));
+                helper.assertTrue(regionOwned.get(),
+                    "executeOnRegion ran without the target ownership scope: queued for region#"
+                        + region.id() + ", ran " + ranIn[0] + ", owner now "
+                        + (ownerNow == null ? "none" : "region#" + ownerNow.id()));
                 helper.assertTrue(level.getBlockState(regionPos).is(Blocks.EMERALD_BLOCK),
                     "executeOnRegion did not apply its world mutation");
 
@@ -516,7 +606,220 @@ public final class RegionalChunkGameTestCases {
         });
     }
 
+    // See InlineTeleports.
+    public static void randomTeleportValidatesOnWorkers(GameTestHelper helper) {
+        whenRegionOwns(helper, helper.absolutePos(BlockPos.ZERO),
+            () -> randomTeleportValidatesOnWorkersBody(helper));
+    }
+
+    // A fresh test chunk's region only forms once queued topology applies on a later tick.
+    private static void whenRegionOwns(GameTestHelper helper, BlockPos pos, Runnable body) {
+        LevelRegionIndex index = RegionTracker.index(helper.getLevel());
+        helper.assertTrue(index != null, "test level has no region index");
+        var chunk = new net.minecraft.world.level.ChunkPos(pos);
+        helper.getLevel().setChunkForced(chunk.x, chunk.z, true);
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(index.regionForChunk(chunk) != null,
+                "test chunk has no region owner"))
+            .thenExecute(body);
+    }
+
+    private static void randomTeleportValidatesOnWorkersBody(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LevelRegionIndex index = RegionTracker.index(level);
+        helper.assertTrue(index != null, "test level has no region index");
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        // Everything stays inside one chunk so it all belongs to the same region.
+        int baseX = (origin.getX() >> 4 << 4) + 2;
+        int baseZ = (origin.getZ() >> 4 << 4) + 2;
+        int y = origin.getY() + 1;
+        BlockPos start = new BlockPos(baseX, y, baseZ);
+        BlockPos dry = start.east(8);
+        BlockPos wet = start.south(8);
+        for (BlockPos pos : List.of(start, dry, wet)) {
+            level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(pos.above(2), Blocks.AIR.defaultBlockState());
+        }
+        level.setBlockAndUpdate(wet, Blocks.WATER.defaultBlockState());
+
+        index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(start));
+        Region region = index.regionForChunk(new net.minecraft.world.level.ChunkPos(start));
+        helper.assertTrue(region != null, "test chunk has no region owner");
+        var stand = EntityType.ARMOR_STAND.create(level);
+        helper.assertTrue(stand != null, "could not create teleport-test entity");
+        stand.setPos(start.getX() + 0.5, y, start.getZ() + 0.5);
+        level.addFreshEntity(stand);
+
+        AtomicBoolean dryResult = new AtomicBoolean();
+        AtomicBoolean wetResult = new AtomicBoolean(true);
+        AtomicBoolean remoteResult = new AtomicBoolean(true);
+        double[] seenAfterDry = new double[1];
+        MainThreadBoundaries.Snapshot before = MainThreadBoundaries.snapshot(
+            MainThreadBoundaries.Boundary.TELEPORT_DIMENSION);
+        RegionWorkers.runAllAndWait(List.of(() -> {
+            RegionThreadContext.enter(region, index.levelKey());
+            try {
+                dryResult.set(stand.randomTeleport(dry.getX() + 0.5, y, dry.getZ() + 0.5, false));
+                seenAfterDry[0] = stand.getX();
+                wetResult.set(stand.randomTeleport(wet.getX() + 0.5, y, wet.getZ() + 0.5, false));
+                remoteResult.set(stand.randomTeleport(stand.getX() + 16 * 4096, y,
+                    stand.getZ(), false));
+            } finally {
+                RegionThreadContext.exit();
+            }
+        }, () -> { }));
+        RegionTracker.quiesceAndDrain();
+        MainThreadBoundaries.Snapshot after = MainThreadBoundaries.snapshot(
+            MainThreadBoundaries.Boundary.TELEPORT_DIMENSION);
+
+        helper.assertTrue(dryResult.get(), "a safe in-region random teleport was rejected");
+        helper.assertTrue(seenAfterDry[0] == dry.getX() + 0.5,
+            "the in-region random teleport was not applied before vanilla validated it");
+        helper.assertTrue(!wetResult.get(), "a random teleport into water was accepted");
+        helper.assertTrue(!remoteResult.get(),
+            "a random teleport outside the worker's region was accepted unchecked");
+        helper.assertTrue(stand.getX() == dry.getX() + 0.5 && stand.getZ() == dry.getZ() + 0.5,
+            "rejected random teleports moved the entity: " + stand.position());
+        helper.assertTrue(after.queued() == before.queued(),
+            "random teleports were deferred instead of being validated on the worker");
+        stand.discard();
+        helper.succeed();
+    }
+
+    // See CommandBlockMixin.
+    public static void commandBlockTicksRunOnTheMainThread(GameTestHelper helper) {
+        whenRegionOwns(helper, helper.absolutePos(new BlockPos(1, 1, 1)),
+            () -> commandBlockTicksRunOnTheMainThreadBody(helper));
+    }
+
+    private static void commandBlockTicksRunOnTheMainThreadBody(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LevelRegionIndex index = RegionTracker.index(level);
+        helper.assertTrue(index != null, "test level has no region index");
+        BlockPos pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos target = pos.above(2);
+        level.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(pos, Blocks.COMMAND_BLOCK.defaultBlockState());
+        helper.assertTrue(level.getBlockEntity(pos)
+                instanceof net.minecraft.world.level.block.entity.CommandBlockEntity,
+            "command block entity missing");
+        var commandBlock = (net.minecraft.world.level.block.entity.CommandBlockEntity)
+            level.getBlockEntity(pos);
+        commandBlock.getCommandBlock().setCommand("setblock " + target.getX() + " "
+            + target.getY() + " " + target.getZ() + " minecraft:stone");
+        commandBlock.markConditionMet();
+
+        index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(pos));
+        Region region = index.regionForChunk(new net.minecraft.world.level.ChunkPos(pos));
+        helper.assertTrue(region != null, "test chunk has no region owner");
+        var state = level.getBlockState(pos);
+        RegionWorkers.runAllAndWait(List.of(() -> {
+            RegionThreadContext.enter(region, index.levelKey());
+            try {
+                state.tick(level, pos, net.minecraft.util.RandomSource.create());
+            } finally {
+                RegionThreadContext.exit();
+            }
+        }, () -> { }));
+        helper.assertTrue(level.getBlockState(target).isAir(),
+            "a command block ran its command on a region worker");
+
+        RegionTracker.quiesceAndDrain();
+        helper.assertTrue(level.getBlockState(target).is(Blocks.STONE),
+            "the command block tick was not replayed on the main thread");
+        helper.assertTrue(commandBlock.getCommandBlock().getSuccessCount() == 1,
+            "the replayed command block lost its success count: "
+                + commandBlock.getCommandBlock().getSuccessCount());
+        level.setBlockAndUpdate(target, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        helper.succeed();
+    }
+
+    // The test server ticks unthrottled, so 60 ticks can pass before a freshly forced test chunk
+    // finishes loading and becomes entity-ticking. Start the AI window only once it is.
     public static void mobAiTicksOnRegionWorkers(GameTestHelper helper) {
+        BlockPos farCorner = new BlockPos(8, 1, 8);
+        forceTestArea(helper, farCorner);
+        helper.startSequence()
+            .thenWaitUntil(() -> assertAreaEntityTicking(helper, farCorner, "mob test area"))
+            .thenExecute(() -> mobAiTicksOnRegionWorkersBody(helper));
+    }
+
+    // The framework force-loads only the chunks its template's bounding box touches, and these
+    // tests use a 1x1x1 template. A test placed on a chunk edge reaches into an unforced
+    // neighbour, which sits at block-ticking level: no entity ticks and no region owner, ever.
+    private static void forceTestArea(GameTestHelper helper, BlockPos farCorner) {
+        BlockPos a = helper.absolutePos(BlockPos.ZERO);
+        BlockPos b = helper.absolutePos(farCorner);
+        for (int x = Math.min(a.getX(), b.getX()) >> 4; x <= Math.max(a.getX(), b.getX()) >> 4;
+             x++) {
+            for (int z = Math.min(a.getZ(), b.getZ()) >> 4;
+                 z <= Math.max(a.getZ(), b.getZ()) >> 4; z++) {
+                helper.getLevel().setChunkForced(x, z, true);
+            }
+        }
+    }
+
+    private static void assertAreaEntityTicking(GameTestHelper helper, BlockPos farCorner,
+                                                String what) {
+        BlockPos a = helper.absolutePos(BlockPos.ZERO);
+        BlockPos b = helper.absolutePos(farCorner);
+        for (BlockPos corner : List.of(a, b, new BlockPos(a.getX(), a.getY(), b.getZ()),
+            new BlockPos(b.getX(), a.getY(), a.getZ()))) {
+            if (!helper.getLevel().isPositionEntityTicking(corner)) {
+                helper.fail(what + " is not entity-ticking yet: "
+                    + entityTickingState(helper.getLevel(), corner));
+            }
+        }
+    }
+
+    // Why a test area is not entity-ticking: its ticket, holder status and neighbourhood.
+    private static String entityTickingState(ServerLevel level, BlockPos pos) {
+        long chunk = net.minecraft.world.level.ChunkPos.asLong(pos);
+        var manager = ((org.texboobcat.tessellate.mixin.accessor.ServerLevelEntityManagerAccessor)
+            level).tessellate$getEntityManager();
+        var visibility = ((org.texboobcat.tessellate.mixin.accessor
+            .PersistentEntitySectionManagerAccessor) manager).tessellate$getChunkVisibility()
+            .get(chunk);
+        var distance = level.getChunkSource().chunkMap.getDistanceManager();
+        int cx = pos.getX() >> 4;
+        int cz = pos.getZ() >> 4;
+        StringBuilder neighbours = new StringBuilder();
+        for (int dz = -2; dz <= 2; dz++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                neighbours.append(level.getChunkSource().getChunkNow(cx + dx, cz + dz) != null
+                    ? 'F' : '.');
+            }
+            neighbours.append('/');
+        }
+        String tickets;
+        String holder;
+        try {
+            var debug = net.minecraft.server.level.DistanceManager.class
+                .getDeclaredMethod("getTicketDebugString", long.class);
+            debug.setAccessible(true);
+            tickets = String.valueOf(debug.invoke(distance, chunk));
+            var visible = net.minecraft.server.level.ChunkMap.class
+                .getDeclaredMethod("getVisibleChunkIfPresent", long.class);
+            visible.setAccessible(true);
+            var chunkHolder = (net.minecraft.server.level.ChunkHolder) visible.invoke(
+                level.getChunkSource().chunkMap, chunk);
+            holder = chunkHolder == null ? "none" : chunkHolder.getFullStatus()
+                + "@" + chunkHolder.getTicketLevel();
+        } catch (ReflectiveOperationException failure) {
+            tickets = holder = failure.toString();
+        }
+        return "visibility=" + visibility
+            + " inEntityTickingRange=" + distance.inEntityTickingRange(chunk)
+            + " holder=" + holder + " tickets=" + tickets
+            + " forced=" + level.getForcedChunks().contains(chunk)
+            + " neighbours=" + neighbours
+            + " tick=" + level.getServer().getTickCount();
+    }
+
+    private static void mobAiTicksOnRegionWorkersBody(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         for (int x = 0; x < 9; x++) {
             for (int z = 0; z < 9; z++) {
@@ -536,11 +839,29 @@ public final class RegionalChunkGameTestCases {
             double dx = sheep.getX() - sheepX;
             double dz = sheep.getZ() - sheepZ;
             helper.assertTrue(dx * dx + dz * dz > 0.25,
-                "damaged sheep did not run panic AI");
+                "damaged sheep did not run panic AI: " + mobAiState(level, sheep, dx, dz));
             sheep.discard();
             attacker.discard();
             helper.succeed();
         });
+    }
+
+    private static String mobAiState(ServerLevel level, Mob mob, double dx, double dz) {
+        long chunk = mob.chunkPosition().toLong();
+        LevelRegionIndex index = RegionTracker.index(level);
+        Region region = index == null ? null : index.regionizer().regionForChunkLong(chunk);
+        return "moved=" + Math.sqrt(dx * dx + dz * dz)
+            + " tickCount=" + mob.tickCount
+            + " removed=" + mob.isRemoved()
+            + " noAi=" + mob.isNoAi()
+            + " onGround=" + mob.onGround()
+            + " hurtBy=" + (mob.getLastHurtByMob() == null ? "none"
+                : mob.getLastHurtByMob().getType().toShortString())
+            + " navigationDone=" + mob.getNavigation().isDone()
+            + " path=" + (mob.getNavigation().getPath() == null ? "none"
+                : mob.getNavigation().getPath().getTarget())
+            + " region=" + (region == null ? "none" : region.id())
+            + " entityTicking=" + level.isPositionEntityTicking(mob.blockPosition());
     }
 
     public static void scheduledTickRouterPreservesVanillaContainerSemantics(

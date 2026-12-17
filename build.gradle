@@ -30,12 +30,42 @@ subprojects {
     apply plugin: 'pmd'
     apply plugin: 'architectury-plugin'
     apply plugin: 'dev.architectury.loom'
+    apply plugin: 'maven-publish'
 
     base {
         archivesName = "${rootProject.mod_id}-${project.name}"
     }
 
     java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+    java.withSourcesJar()
+
+    // Loom puts the remapped jars in components.java.
+    publishing {
+        publications {
+            mavenJava(MavenPublication) {
+                artifactId = base.archivesName.get()
+                from components.java
+            }
+        }
+        plugins.withId('com.github.johnrengelman.shadow') {
+            components.java.withVariantsFromConfiguration(configurations.shadowRuntimeElements) {
+                skip()
+            }
+        }
+        repositories {
+            def mavenUrl = System.getenv('MAVEN_URL')
+            if (mavenUrl) {
+                maven {
+                    name = 'release'
+                    url = mavenUrl
+                    credentials {
+                        username = System.getenv('MAVEN_USERNAME')
+                        password = System.getenv('MAVEN_PASSWORD')
+                    }
+                }
+            }
+        }
+    }
 
     pmd {
         toolVersion = '7.16.0'

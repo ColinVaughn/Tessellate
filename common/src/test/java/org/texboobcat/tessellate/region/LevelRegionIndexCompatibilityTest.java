@@ -7,7 +7,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.api.TessellateApi;
-import org.texboobcat.tessellate.api.TessellateApiInternal;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -37,7 +36,7 @@ class LevelRegionIndexCompatibilityTest {
         AtomicBoolean ran = new AtomicBoolean();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Config.reset();
-        TessellateApiInternal.configureMainThreadEntities(List.of("minecraft:armadillo"));
+        MainThreadTypes.configureEntities(List.of("minecraft:armadillo"));
         RegionWorkers.start();
         try {
             RegionWorkers.submit(() -> deferred.set(CompatibilityTicks.deferEntity(
@@ -57,7 +56,7 @@ class LevelRegionIndexCompatibilityTest {
             RegionWorkers.stop();
             DeferredMainThreadWork.reset();
             MainThreadBoundaries.reset();
-            TessellateApiInternal.configureMainThreadEntities(List.of());
+            MainThreadTypes.configureEntities(List.of());
         }
     }
 

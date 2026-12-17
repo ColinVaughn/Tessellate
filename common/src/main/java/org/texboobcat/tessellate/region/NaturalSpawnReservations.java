@@ -1,6 +1,7 @@
 package org.texboobcat.tessellate.region;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.function.BooleanSupplier;
 
 // Atomic global/local mob-cap reservations. Kept free of Minecraft types so the race-prone
@@ -32,7 +33,7 @@ final class NaturalSpawnReservations {
                     return;
                 }
                 this.finished = true;
-                globalCounts[this.category]--;
+                globalCounts.decrementAndGet(this.category);
                 for (int player : this.players) {
                     localCounts[player][this.category]--;
                 }
@@ -41,21 +42,36 @@ final class NaturalSpawnReservations {
         }
     }
 
-    private final int[] globalCounts;
+    // Written only under this object's lock, but atomic so the full-cap check that rejects most
+    // spawn attempts on a busy server can read it without the lock every spawn worker shares.
+    private final AtomicIntegerArray globalCounts;
     private final int[] globalLimits;
     private final int[][] localCounts;
     private final int[] localLimits;
 
     NaturalSpawnReservations(int[] globalCounts, int[] globalLimits, int[][] localCounts,
                              int[] localLimits) {
-        this.globalCounts = Arrays.copyOf(globalCounts, globalCounts.length);
+        this.globalCounts = new AtomicIntegerArray(globalCounts);
         this.globalLimits = Arrays.copyOf(globalLimits, globalLimits.length);
         this.localCounts = Arrays.stream(localCounts).map(int[]::clone).toArray(int[][]::new);
         this.localLimits = Arrays.copyOf(localLimits, localLimits.length);
     }
 
-    synchronized boolean canReserve(int category, int[] players) {
-        if (this.globalCounts[category] >= this.globalLimits[category]) {
+    boolean canReserve(int category, int[] players) {
+        if (globalFull(category)) {
+            return false;
+        }
+        synchronized (this) {
+            return canReserveLocked(category, players);
+        }
+    }
+
+    private boolean globalFull(int category) {
+        return this.globalCounts.get(category) >= this.globalLimits[category];
+    }
+
+    private boolean canReserveLocked(int category, int[] players) {
+        if (globalFull(category)) {
             return false;
         }
         for (int player : players) {
@@ -69,17 +85,17 @@ final class NaturalSpawnReservations {
     synchronized Reservation tryReserve(int category, int[] players,
                                         BooleanSupplier extraAdmission,
                                         Runnable extraReservation, Runnable extraRollback) {
-        if (!canReserve(category, players) || !extraAdmission.getAsBoolean()) {
+        if (!canReserveLocked(category, players) || !extraAdmission.getAsBoolean()) {
             return null;
         }
-        this.globalCounts[category]++;
+        this.globalCounts.incrementAndGet(category);
         for (int player : players) {
             this.localCounts[player][category]++;
         }
         try {
             extraReservation.run();
         } catch (Throwable failure) {
-            this.globalCounts[category]--;
+            this.globalCounts.decrementAndGet(category);
             for (int player : players) {
                 this.localCounts[player][category]--;
             }
@@ -88,8 +104,8 @@ final class NaturalSpawnReservations {
         return new Reservation(category, Arrays.copyOf(players, players.length), extraRollback);
     }
 
-    synchronized int globalCount(int category) {
-        return this.globalCounts[category];
+    int globalCount(int category) {
+        return this.globalCounts.get(category);
     }
 
     synchronized int localCount(int player, int category) {

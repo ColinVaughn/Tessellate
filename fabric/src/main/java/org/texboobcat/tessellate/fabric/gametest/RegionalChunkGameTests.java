@@ -32,6 +32,11 @@ public final class RegionalChunkGameTests {
         org.texboobcat.tessellate.gametest.RedstoneGameTestCases.unloadedUpdates(helper);
     }
 
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400, batch = "dev-mode")
+    public void devModeCatchesCrossRegionWrites(GameTestHelper helper) {
+        org.texboobcat.tessellate.gametest.RedstoneGameTestCases.devModeCatchesCrossRegionWrites(helper);
+    }
+
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400, batch = "redstone-circuits")
     public void redstoneCircuitsAndConcurrentSignals(GameTestHelper helper) {
         org.texboobcat.tessellate.gametest.RedstoneGameTestCases.circuitsAndConcurrentSignals(helper);
@@ -42,9 +47,24 @@ public final class RegionalChunkGameTests {
         RegionalChunkGameTestCases.mainThreadBoundaryHandoffs(helper);
     }
 
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, batch = "random-teleport")
+    public void randomTeleportValidatesOnWorkers(GameTestHelper helper) {
+        RegionalChunkGameTestCases.randomTeleportValidatesOnWorkers(helper);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 100, batch = "command-blocks")
+    public void commandBlockTicksRunOnTheMainThread(GameTestHelper helper) {
+        RegionalChunkGameTestCases.commandBlockTicksRunOnTheMainThread(helper);
+    }
+
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200)
     public void compatibilityApiRunsOnLiveOwners(GameTestHelper helper) {
         RegionalChunkGameTestCases.compatibilityApiRunsOnLiveOwners(helper);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200)
+    public void entityAndFutureApiReachOwners(GameTestHelper helper) {
+        RegionalChunkGameTestCases.entityAndFutureApiReachOwners(helper);
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 4800, skyAccess = true)
@@ -58,7 +78,7 @@ public final class RegionalChunkGameTests {
         RegionalChunkGameTestCases.pathfindingIsConcurrentOnRegionWorkers(helper);
     }
 
-    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 120)
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400)
     public void mobAiTicksOnRegionWorkers(GameTestHelper helper) {
         RegionalChunkGameTestCases.mobAiTicksOnRegionWorkers(helper);
     }

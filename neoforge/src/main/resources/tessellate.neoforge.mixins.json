@@ -5,8 +5,10 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BlockDropCaptureMixin",
+    "CapabilityListenerHolderMixin",
     "NeoForgeLevelMixin",
-    "PersistentEntityCallbackMixin"
+    "PersistentEntityCallbackMixin",
+    "ServerLevelCapabilityInvalidationMixin"
   ],
   "client": [],
   "injectors": {

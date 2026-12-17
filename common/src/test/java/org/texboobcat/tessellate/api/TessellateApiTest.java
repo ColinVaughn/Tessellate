@@ -84,6 +84,19 @@ class TessellateApiTest {
     }
 
     @Test
+    void localBlockEntityIdsWorkWithoutRemoteRules() {
+        TessellateApi.configureMainThreadBlockEntities(List.of("minecraft:hopper"));
+        try {
+            assertTrue(TessellateApi.requiresMainThreadBlockEntityTick(BlockEntityType.HOPPER));
+            assertFalse(TessellateApi.requiresMainThreadBlockEntityTick(BlockEntityType.BARREL));
+            assertTrue(TessellateApi.hasMainThreadBlockEntityTypes());
+        } finally {
+            TessellateApi.configureMainThreadBlockEntities(List.of());
+        }
+        assertFalse(TessellateApi.requiresMainThreadBlockEntityTick(BlockEntityType.HOPPER));
+    }
+
+    @Test
     void queuesMainThreadWork() {
         AtomicBoolean ran = new AtomicBoolean();
         TessellateApi.executeOnMainThread(() -> ran.set(true));

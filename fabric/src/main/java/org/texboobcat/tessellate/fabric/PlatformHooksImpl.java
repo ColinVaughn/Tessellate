@@ -24,8 +24,10 @@ public final class PlatformHooksImpl {
     public static void onBlockEntityLoad(BlockEntity blockEntity) {
     }
 
+    // Vanilla only random-ticks and spawns near players, and NeoForge's forced ticks never cover
+    // /forceload, so returning true here gave forceloaded chunks farms neither platform has.
     public static boolean shouldForceTicks(ServerLevel level, DistanceManager distanceManager,
                                            long chunkPos) {
-        return level.getForcedChunks().contains(chunkPos);
+        return false;
     }
 }

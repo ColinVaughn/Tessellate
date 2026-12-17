@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -28,6 +30,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test
         run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace
+      - name: Fabric GameTest
+        run: bash ./gradlew :fabric:runFabricGameTest --no-daemon --stacktrace
       - name: Upload failure reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -36,5 +40,7 @@ jobs:
           path: |
             **/build/reports/**
             run/gametest/logs/**
+            run-fabric-gametest/logs/**
+            fabric/build/fabric-gametest.xml
           if-no-files-found: ignore
           retention-days: 7

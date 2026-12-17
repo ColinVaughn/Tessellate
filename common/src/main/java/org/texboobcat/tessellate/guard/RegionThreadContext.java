@@ -1,5 +1,6 @@
 package org.texboobcat.tessellate.guard;
 
+import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.Region;
 
 import javax.annotation.Nullable;
@@ -15,15 +16,26 @@ public final class RegionThreadContext {
     private RegionThreadContext() {
     }
 
-    public record Binding(Region region, String levelKey) {
+    // source is the boundary-accounting label, built once per region task rather than per deferral.
+    // outer is the binding this one replaced, restored by exit(): a bound caller running a nested
+    // bound task inline (runAllAndWait runs a single task on the calling thread) keeps its scope.
+    public record Binding(Region region, String levelKey, String source, @Nullable Binding outer) {
+        public Binding(Region region, String levelKey, @Nullable Binding outer) {
+            this(region, levelKey, MainThreadBoundaries.source(levelKey, region.id()), outer);
+        }
     }
 
     public static void enter(Region region, String levelKey) {
-        CURRENT.set(new Binding(region, levelKey));
+        CURRENT.set(new Binding(region, levelKey, CURRENT.get()));
     }
 
     public static void exit() {
-        CURRENT.remove();
+        Binding binding = CURRENT.get();
+        if (binding != null && binding.outer() != null) {
+            CURRENT.set(binding.outer());
+        } else {
+            CURRENT.remove();
+        }
     }
 
     public static void clear() {

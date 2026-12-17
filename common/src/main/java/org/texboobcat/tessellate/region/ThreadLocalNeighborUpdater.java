@@ -30,7 +30,11 @@ public final class ThreadLocalNeighborUpdater implements NeighborUpdater {
         if (!RedstoneUpdates.canRun(this.level, pos)) {
             BlockPos target = pos.immutable();
             BlockPos source = neighborPos.immutable();
-            RedstoneUpdates.defer(() -> shapeUpdate(direction, state, target, source, flags, recursionLevel));
+            // The source may have changed again before the replay; vanilla always passes its
+            // current state.
+            RedstoneUpdates.defer(this.level, target, () -> shapeUpdate(direction,
+                this.level.getBlockState(source),
+                target, source, flags, recursionLevel));
             return;
         }
         this.current().shapeUpdate(direction, state, pos, neighborPos, flags, recursionLevel);
@@ -41,7 +45,7 @@ public final class ThreadLocalNeighborUpdater implements NeighborUpdater {
         if (!RedstoneUpdates.canRun(this.level, pos)) {
             BlockPos target = pos.immutable();
             BlockPos source = neighborPos.immutable();
-            RedstoneUpdates.defer(() -> neighborChanged(target, block, source));
+            RedstoneUpdates.defer(this.level, target, () -> neighborChanged(target, block, source));
             return;
         }
         this.current().neighborChanged(pos, block, neighborPos);
@@ -53,7 +57,11 @@ public final class ThreadLocalNeighborUpdater implements NeighborUpdater {
         if (!RedstoneUpdates.canRun(this.level, pos)) {
             BlockPos target = pos.immutable();
             BlockPos source = neighborPos.immutable();
-            RedstoneUpdates.defer(() -> neighborChanged(state, target, block, source, movedByPiston));
+            // Replaying the captured state would run the old block's logic on whatever now
+            // stands at the target.
+            RedstoneUpdates.defer(this.level, target, () -> neighborChanged(
+                this.level.getBlockState(target), target,
+                block, source, movedByPiston));
             return;
         }
         this.current().neighborChanged(state, pos, block, neighborPos, movedByPiston);
@@ -63,7 +71,8 @@ public final class ThreadLocalNeighborUpdater implements NeighborUpdater {
     public void updateNeighborsAtExceptFromFacing(BlockPos pos, Block block, Direction facing) {
         if (!RedstoneUpdates.canRun(this.level, pos)) {
             BlockPos source = pos.immutable();
-            RedstoneUpdates.defer(() -> updateNeighborsAtExceptFromFacing(source, block, facing));
+            RedstoneUpdates.defer(this.level, source,
+                () -> updateNeighborsAtExceptFromFacing(source, block, facing));
             return;
         }
         // Keep vanilla's single queued batch and recursion budget, including on the main thread.
