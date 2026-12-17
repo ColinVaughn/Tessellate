@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.3.0]
 
 ### Changes
 - Commands, datapack functions, command blocks and command minecarts now run on the main thread
