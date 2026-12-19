@@ -7,6 +7,9 @@ import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.platform.Platform;
 import dev.architectury.utils.Env;
 import org.slf4j.Logger;
+import org.texboobcat.tessellate.compat.CompatRuntime;
+import org.texboobcat.tessellate.compat.patch.PatchLedger;
+import org.texboobcat.tessellate.compat.patch.PatchRegistry;
 import org.texboobcat.tessellate.region.MainThreadTypes;
 import org.texboobcat.tessellate.command.TessellateCommand;
 import org.texboobcat.tessellate.network.TessellateNetwork;
@@ -16,6 +19,7 @@ import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
 
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +45,7 @@ public final class Tessellate {
         if (Platform.getEnvironment() == Env.SERVER) {
             TessellateNetwork.registerServerPayload();
         }
+        CompatRuntime.init();
 
         LifecycleEvent.SERVER_LEVEL_LOAD.register(serverLevel -> {
             RegionTracker.onLevelLoad(serverLevel);
@@ -53,8 +58,8 @@ public final class Tessellate {
             TessellateCommand.tickVisualization(serverLevel);
         });
 
-        // Fetched while the world loads, then awaited before the first tick: the rules keep
-        // known-incompatible mods off the workers, so they cannot simply arrive late.
+        // Fetched during world load and awaited before the first tick: these rules keep
+        // known-incompatible mods off the workers, so they can't arrive late.
         LifecycleEvent.SERVER_BEFORE_START.register(server ->
             pendingRemoteRules = CompletableFuture.supplyAsync(
                 CompatibilityReporter::loadRemoteRules));
@@ -62,6 +67,7 @@ public final class Tessellate {
         LifecycleEvent.SERVER_STARTED.register(server -> {
             CompatibilityReporter.setServer(server);
             applyRemoteCompatibilityRules();
+            CompatRuntime.logSummary();
         });
 
         LifecycleEvent.SERVER_STOPPED.register(server -> {
@@ -128,13 +134,17 @@ public final class Tessellate {
     private static void applySerialRegionRules(CompatibilityReporter.RemoteRules remoteRules) {
         var forcedSerialMods = new TreeSet<>(CompatibilityReporter.loadedForcedSerialMods());
         forcedSerialMods.addAll(remoteRules.serialRegionMods());
-        if (forcedSerialMods.isEmpty()) {
+        List<String> unpatched = PatchLedger.missingForParallel(PatchRegistry.modules());
+        if (!forcedSerialMods.isEmpty()) {
+            RegionTracker.forceSerial("configured compatibility override for loaded mod(s): "
+                + String.join(", ", forcedSerialMods));
+        } else if (!unpatched.isEmpty()) {
+            RegionTracker.forceSerial("a compat patch these mods need on region threads is not "
+                + "applied: " + String.join(", ", unpatched));
+        } else {
             RegionWorkers.start();
             LOGGER.info("tessellate: independent region ticking enabled; the server will fall "
                 + "back to serial ticking for this session on the first unsafe access.");
-        } else {
-            RegionTracker.forceSerial("configured compatibility override for loaded mod(s): "
-                + String.join(", ", forcedSerialMods));
         }
     }
 }

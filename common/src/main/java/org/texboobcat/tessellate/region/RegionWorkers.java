@@ -10,9 +10,11 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 public final class RegionWorkers {
 
@@ -28,6 +30,12 @@ public final class RegionWorkers {
     // awaitIdle nor push its count below zero when it finally ends.
     private static volatile TaskTracker tasks = new TaskTracker();
     private static volatile Session session = new Session();
+    // Run before a task counts as finished, so its waiters see whatever the hooks flush.
+    private static final List<Runnable> TASK_END_HOOKS = new CopyOnWriteArrayList<>();
+    private static volatile BooleanSupplier beforeMainThreadWait = () -> false;
+    private static volatile Runnable afterMainThreadWait = () -> { };
+    // A hook failure from runTaskEndHooksNow, kept for runTask to report with the task's own.
+    private static final ThreadLocal<Throwable> EARLY_HOOK_FAILURE = new ThreadLocal<>();
 
     private RegionWorkers() {
     }
@@ -147,9 +155,10 @@ public final class RegionWorkers {
         try {
             pool.execute(() -> {
                 try {
-                    task.run();
-                } catch (Throwable t) {
-                    onFailure.accept(t);
+                    Throwable failure = runTask(task);
+                    if (failure != null) {
+                        onFailure.accept(failure);
+                    }
                 } finally {
                     tracker.finished();
                 }
@@ -160,6 +169,89 @@ public final class RegionWorkers {
             tracker.finished();
             throw e;
         }
+    }
+
+    /**
+     * Runs {@code hook} on the worker thread at the end of every region task, after the task and
+     * before anything waiting for it is released, including when the task failed.
+     */
+    public static void onTaskEnd(Runnable hook) {
+        TASK_END_HOOKS.add(hook);
+    }
+
+    /**
+     * Sets what runs when a non-worker thread is about to block until a region, or every region,
+     * finishes its task: {@code before} returns whether {@code after} must run when the wait ends.
+     * Lets code that may hold a lock a flushing worker needs release those workers first.
+     */
+    public static void onMainThreadWait(BooleanSupplier before, Runnable after) {
+        beforeMainThreadWait = before;
+        afterMainThreadWait = after;
+    }
+
+    /** Runs {@code wait}, which blocks until regions finish, between the wait hooks. */
+    static void blockForRegions(Runnable wait) {
+        boolean notified = beforeMainThreadWait.getAsBoolean();
+        try {
+            wait.run();
+        } finally {
+            if (notified) {
+                afterMainThreadWait.run();
+            }
+        }
+    }
+
+    static void removeTaskEndHook(Runnable hook) {
+        TASK_END_HOOKS.remove(hook);
+    }
+
+    /**
+     * Runs the end-of-task hooks early, for a task that releases something others wait on (e.g. a
+     * region claim) before it returns, so flushed work lands before the release. Call from inside
+     * the task; a hook failure is reported with the task's.
+     */
+    public static void runTaskEndHooksNow() {
+        Throwable failure = runHooks(EARLY_HOOK_FAILURE.get());
+        if (failure != null) {
+            EARLY_HOOK_FAILURE.set(failure);
+        }
+    }
+
+    // The task's failure, with any hook failure attached, or null. Every hook runs either way.
+    static Throwable runTask(Runnable task) {
+        Throwable failure = null;
+        try {
+            task.run();
+        } catch (Throwable t) {
+            failure = t;
+        }
+        Throwable early = EARLY_HOOK_FAILURE.get();
+        if (early != null) {
+            EARLY_HOOK_FAILURE.remove();
+            if (failure == null) {
+                failure = early;
+            } else if (failure != early) {
+                failure.addSuppressed(early);
+            }
+        }
+        return runHooks(failure);
+    }
+
+    private static Throwable runHooks(Throwable earlier) {
+        Throwable failure = earlier;
+        for (Runnable hook : TASK_END_HOOKS) {
+            try {
+                hook.run();
+            } catch (Throwable t) {
+                if (failure == null) {
+                    failure = t;
+                } else if (failure != t) {
+                    // The JVM can rethrow one preallocated exception; self-suppression throws.
+                    failure.addSuppressed(t);
+                }
+            }
+        }
+        return failure;
     }
 
     public static int activeTasks() {
@@ -183,7 +275,10 @@ public final class RegionWorkers {
         if (isWorkerThread()) {
             throw new IllegalStateException("a region worker cannot wait for the region pool");
         }
-        tasks.awaitIdle();
+        TaskTracker tracker = tasks;
+        if (tracker.active() > 0) {
+            blockForRegions(tracker::awaitIdle);
+        }
     }
 
     // JDK-only so the wait invariant remains unit-testable without a Minecraft runtime.
@@ -251,10 +346,11 @@ public final class RegionWorkers {
                                             List<Throwable> failures) {
         barrierPool.execute(() -> {
             try {
-                task.run();
-            } catch (Throwable failure) {
-                synchronized (failures) {
-                    failures.add(failure);
+                Throwable failure = runTask(task);
+                if (failure != null) {
+                    synchronized (failures) {
+                        failures.add(failure);
+                    }
                 }
             } finally {
                 latch.countDown();

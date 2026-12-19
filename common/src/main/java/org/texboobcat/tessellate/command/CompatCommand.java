@@ -6,6 +6,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.api.TessellateApi;
+import org.texboobcat.tessellate.compat.patch.PatchLedger;
+import org.texboobcat.tessellate.compat.patch.PatchRecord;
 import org.texboobcat.tessellate.region.MainThreadTypes;
 import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.RegionTracker;
@@ -47,6 +49,13 @@ final class CompatCommand {
             lines.add("    " + entry.kind() + " " + entry.id() + " <- "
                 + entry.source().name().toLowerCase(java.util.Locale.ROOT)
                 + (entry.detail().isEmpty() ? "" : " (" + entry.detail() + ")"));
+        }
+        List<PatchRecord> patches = PatchLedger.records();
+        lines.add("  mod patches: " + (patches.isEmpty() ? "none" : patches.size()));
+        for (PatchRecord patch : patches) {
+            lines.add("    " + patch.id() + " [" + patch.modId() + " "
+                + PatchLedger.modVersion(patch.modId()) + "]: " + patch.status().label()
+                + (patch.detail().isEmpty() ? "" : " (" + patch.detail() + ")"));
         }
         source.sendSuccess(() -> Component.literal(String.join("\n", lines)), false);
         return entries.size();

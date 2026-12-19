@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "org.texboobcat.tessellate.compat.mixin",
+  "plugin": "org.texboobcat.tessellate.compat.patch.CompatPatchPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "SableAnchorMixin"
+  ],
+  "client": [
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

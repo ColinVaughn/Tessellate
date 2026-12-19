@@ -41,6 +41,10 @@ config = "${mod_id}.mixins.json"
 [[mixins]]
 config = "${mod_id}.neoforge.mixins.json"
 
+# Patches for other mods; each applies only when its mod is installed.
+[[mixins]]
+config = "${mod_id}.compat.mixins.json"
+
 # These Lithium optimizations cache mutable state shared by independent region threads.
 # Tessellate supplies safe replacements where needed; entity block caching falls back to
 # Lithium's regular collision path.

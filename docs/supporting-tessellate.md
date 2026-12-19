@@ -7,24 +7,23 @@ server-tick events may need a few lines.
 
 ## The threading model
 
-Tessellate splits each level into **regions**: groups of entity-ticking chunks far enough apart
-that nothing in one can reach the other in a tick. Each region ticks its entities, block entities,
-scheduled ticks and block events on a pooled **worker thread**.
+Tessellate splits each level into regions: groups of entity-ticking chunks far enough apart that
+nothing in one can reach another within a tick. Each region ticks its entities, block entities,
+scheduled ticks and block events on a worker thread. For your code this means:
 
-Three things follow from that:
+- Code running in a region tick may only touch the world inside that region. Entity ticks, block
+  entity ticks, `tick` and `randomTick` on blocks, and block events all run in a region tick.
+- Regions run at the same time. Global state they share, such as a static `HashMap`, a cache keyed
+  by position or a counter, is used from several threads at once.
+- Regions keep running while the main thread works. With `regions.asyncRegionLoops = true`, the
+  default, a region can be in the middle of its tick while the main thread runs server-tick
+  events, packet handlers, commands and `server.execute` tasks. Tessellate pauses the owning region
+  for vanilla `setBlock` and `getBlockEntity` calls and for a player's packets in their own area.
+  Other main-thread code that reads or writes the world has to wait for the region first, with
+  [`leaseRegion`](#main-thread-code-touching-the-world).
 
-1. **Code running in a region tick may touch the world inside that region only.** Entity ticks,
-   block entity ticks, `tick`/`randomTick` on blocks, and block events are all region code.
-2. **Regions run concurrently with each other.** Global state shared between them (a static
-   `HashMap`, a cache keyed by position, a counter) is touched from several threads at once.
-3. **Regions keep running while the main thread works.** In the default asynchronous mode
-   (`regions.asyncRegionLoops = true`) a region can still be mid-tick while the main thread runs
-   server-tick events, packet handlers, commands and scheduled `server.execute` work. Tessellate
-   pauses the owner automatically for vanilla `setBlock` and `getBlockEntity` calls and for player
-   packets in the player's own area. Anything else that reads or writes the world from the main
-   thread must ask first (see [`leaseRegion`](#main-thread-code-touching-the-world)).
-
-Positions no region owns (chunks that are loaded but not entity-ticking) belong to the main thread.
+Positions that no region owns, in chunks that are loaded but not entity-ticking, belong to the main
+thread.
 
 ## Which call do I need?
 
@@ -56,7 +55,8 @@ All calls are static methods on `org.texboobcat.tessellate.api.TessellateApi`.
 | `requiresMainThreadEntityTick(type)` / `requiresMainThreadBlockEntityTick(type)` | whether a type is forced onto the main thread, from any source |
 | `registerMainThreadEntityId(id)` / `registerMainThreadBlockEntityId(id)` | force a type onto the main thread by id; safe at any time |
 | `registerMainThreadEntity(type)` / `registerMainThreadBlockEntity(type)` | same with a bound type object |
-| `apiVersion()` | `2` for this API (see [Depending on Tessellate](#depending-on-tessellate) for what each version added) |
+| `registerWorkerChunkResolver(resolver)` | lets workers read chunks your mod keeps outside the chunk map (sub-level or ship plots); see [Chunks on workers](#chunks-on-workers) |
+| `apiVersion()` | `3` for this API (see [Depending on Tessellate](#depending-on-tessellate) for what each version added) |
 
 Work that runs inline throws to the caller like a direct call. Queued work never does: its exceptions
 are logged. The supply calls never throw for the supplier, inline or queued: they complete the
@@ -162,6 +162,18 @@ forces a serial fallback (`unloaded_chunk`). Read with
 `level.getChunkSource().getChunkNow(x, z)` (returns `null` if not loaded) and skip or defer the work
 if it is not there. Ownership does not imply the chunk is loaded.
 
+Mods that keep chunks outside the vanilla chunk map, such as sub-level, ship or contraption plots,
+can hand them to workers with `registerWorkerChunkResolver`. When a worker reads a chunk the chunk
+map does not have, Tessellate asks each resolver before falling back. A resolver runs on worker
+threads and must only look the chunk up: no loading, blocking or waiting on the main thread.
+Tessellate also reads through `ServerChunkCache.getVisibleChunkIfPresent`, so a mod that already
+hooks that method for its own chunk holders works without a resolver.
+
+```java
+TessellateApi.registerWorkerChunkResolver((level, chunkX, chunkZ, status) ->
+    MyPlots.isPlotChunk(level, chunkX, chunkZ) ? MyPlots.chunkOrEmpty(level, chunkX, chunkZ) : null);
+```
+
 ### When the whole tick is unsafe
 
 If an entity or block entity tick cannot be made thread-safe, declare its type main-thread-only.
@@ -190,7 +202,7 @@ object, which on NeoForge is not available until `FMLCommonSetupEvent`.
 Make Tessellate an optional dependency and keep every reference to its classes inside one class
 that is only loaded when Tessellate is present.
 
-`build.gradle` (once Tessellate is published to a Maven repository you add to `repositories`):
+`build.gradle`, once Tessellate is published to a Maven repository you add to `repositories`:
 
 ```groovy
 // Fabric (Loom): the published jar is intermediary-mapped
@@ -200,6 +212,10 @@ compileOnly "org.texboobcat:tessellate-neoforge:${tessellate_version}"
 // Architectury common module
 modCompileOnly "org.texboobcat:tessellate-common:${tessellate_version}"
 ```
+
+Until then, [CurseMaven](https://www.cursemaven.com/) serves the released jars as
+`curse.maven:tessellate-<project id>:<file id>`, with the ids from the file's CurseForge page. Use
+`modCompileOnly` for the Fabric jar and `compileOnly` for the NeoForge jar.
 
 The shim:
 
@@ -230,8 +246,8 @@ if (tessellate) {
 }
 ```
 
-`executeOnRegion` called from code that already owns the position runs the work inline, so the
-shim costs nothing in the common case.
+`executeOnRegion` called from code that already owns the position runs the work inline, so in the
+usual case nothing is queued.
 
 To check for calls newer than the oldest Tessellate you support, compare
 `TessellateApi.apiVersion()` (a method, so it is not inlined at compile time) before calling them.
@@ -242,6 +258,7 @@ calls and no way to ask; set a minimum Tessellate version in your dependency dec
 | --- | --- |
 | 1 | `registerMainThreadEntity`/`BlockEntity`, `requiresMainThread*Tick`, `isRegionThread`, `ownsCurrentRegion(level, pos)`, `requireCurrentRegion`, `executeOnRegion`, `executeOnMainThread` |
 | 2 | id registration, `leaseRegion`, `executeGlobally`, `executeOnEntity`, `supplyOnRegion`, `supplyOnMainThread`, the `ChunkPos`/`Entity`/radius `ownsCurrentRegion` overloads, `isParallelTickingActive`, `isWorkerThread`, `apiVersion` |
+| 3 | `registerWorkerChunkResolver` |
 
 Declare the dependency as optional:
 
@@ -262,6 +279,12 @@ side = "BOTH"
 ```
 
 ## Testing against Tessellate
+
+Tessellate only ticks in parallel when there are at least two regions. To test your mod, place its
+blocks or entities in two or more areas at least 200 blocks apart, keep those areas loaded (for
+example with `/forceload`), and check that `/tessellate regions` lists them as separate regions and
+`/tessellate compat` shows parallel ticking as active. Run it for a while with the mod's machines or
+mobs working; a problem shows up as a fallback in the log.
 
 ### Dev mode
 
@@ -298,6 +321,13 @@ session and logs the suspected mod and frame. The reason code tells you what hap
 | `unknown_safety_check` | another ownership check failed | the logged frame names the call |
 
 Parallel natural spawning has its own fallback with the same codes; `/tessellate compat` shows both.
+
+### Patches from Tessellate's side
+
+When a widely used mod is unsafe on region threads and has no upstream fix, Tessellate may patch it
+as its classes load. Sable is patched this way. `/tessellate compat` lists the patches applied to
+your mod. A fix in your mod is better: once it is released, the patch can be limited to older
+versions. [compat-patches.md](compat-patches.md) describes how the patches work.
 
 ### Failure data from servers
 

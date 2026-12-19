@@ -8,8 +8,93 @@ tasks.matching { it.name == 'runClient' || it.name == 'runServer' }.configureEac
     enabled = false
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+// Mod releases the compat patches are audited against: see src/test/resources/compat-audit.txt.
+// A malformed line would otherwise surface as a misleading audit failure (a "null" version, or a
+// Fabric release checked with Mojang names).
+def compatAuditReleases = file('src/test/resources/compat-audit.txt').readLines()
+    .withIndex()
+    .collect { text, index ->
+        [number: index + 1, line: (text.indexOf('#') >= 0 ? text.substring(0, text.indexOf('#')) : text).trim()]
+    }
+    .findAll { it.line }
+    .collect { entry ->
+        def fields = entry.line.split(/\s+/) as List
+        def where = "compat-audit.txt:${entry.number}"
+        if (fields.size() < 4) {
+            throw new GradleException("${where}: expected loader, project, version id and version, got '${entry.line}'")
+        }
+        if (!(fields[0] in ['fabric', 'neoforge'])) {
+            throw new GradleException("${where}: loader must be fabric or neoforge, got '${fields[0]}'")
+        }
+        def extra = fields.drop(4)
+        def unknown = extra.find { !it.startsWith('expect-fail=') }
+        if (unknown) {
+            throw new GradleException("${where}: unknown field '${unknown}'; only expect-fail=<patch id>[,<patch id>] may follow the version")
+        }
+        [loader    : fields[0], project: fields[1], versionId: fields[2], version: fields[3],
+         expectFail: extra ? extra[0].substring('expect-fail='.length()) : '']
+    }
+
 dependencies {
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modImplementation "dev.architectury:architectury:${rootProject.architectury_api_version}"
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform {
+        excludeTags 'compat-audit'
+    }
+}
+
+// Covers both loaders' names. Run after adding a release or changing a patch.
+tasks.register('compatAudit', Test) {
+    group = 'verification'
+    description = 'Checks the compat patches against every mod release in compat-audit.txt.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'compat-audit'
+    }
+    // The Fabric jar supplies the intermediary names the Fabric releases are checked with.
+    dependsOn ':fabric:remapJar'
+    inputs.file(file('src/test/resources/compat-audit.txt'))
+    // Always rerun: the printed table is the output.
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    def manifest = layout.buildDirectory.file('compat-audit/manifest.txt')
+    workingDir = layout.buildDirectory.dir('compat-audit').get().asFile
+    doFirst {
+        // One detached configuration per release: in a shared one Gradle would keep only the
+        // newest version of each mod. Not a mod configuration, so Loom leaves the jars exactly
+        // as published.
+        def lines = compatAuditReleases.collect { release ->
+            def dependency = project.dependencies.create(
+                "maven.modrinth:${release.project}:${release.versionId}")
+            def jars = project.configurations.detachedConfiguration(dependency)
+            jars.transitive = false
+            "${release.loader}\t${release.project}\t${release.version}\t${jars.singleFile.absolutePath}\t${release.expectFail}"
+        }
+        def file = manifest.get().asFile
+        file.parentFile.mkdirs()
+        workingDir.mkdirs()
+        file.text = lines.join('\n')
+        systemProperty 'tessellate.compatAudit.manifest', file.absolutePath
+        systemProperty 'tessellate.compatAudit.fabricJar',
+            project(':fabric').tasks.named('remapJar').get().archiveFile.get().asFile.absolutePath
+        // Intermediary to Mojang class names, so Fabric releases are type-checked against the
+        // Minecraft classes on the test class path.
+        systemProperty 'tessellate.compatAudit.mappings',
+            loom.mappingConfiguration.tinyMappings.toAbsolutePath().toString()
+    }
+    testLogging {
+        showStandardStreams = true
+    }
 }
