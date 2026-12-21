@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.3.1]
 
 ### Added
 - Built-in Sable support: Sable no longer forces serial ticking, and no longer crashes the server
