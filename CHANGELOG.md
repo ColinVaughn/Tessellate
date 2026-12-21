@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.3.2]
 
 ### Fixes
 - Autosave and logging out no longer save a player while their region ticks, which could crash
