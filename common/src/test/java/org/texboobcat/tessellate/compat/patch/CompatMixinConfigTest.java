@@ -13,9 +13,12 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,6 +59,34 @@ class CompatMixinConfigTest {
             assertTrue(owners.contains(patch.modId() + " " + patch.versions()),
                 patch.id() + " targets " + patch.target() + ", which no compat mixin for "
                     + patch.modId() + " " + patch.versions() + " lists (found " + owners + ")");
+        }
+    }
+
+    // A bad range would throw from shouldApplyMixin, during a class load.
+    @Test
+    void everyCompatMixinIsWellFormed() throws IOException {
+        JsonObject config = CompatModuleContract.readConfig();
+        assertEquals(0, config.getAsJsonObject("injectors").get("defaultRequire").getAsInt());
+        String pkg = config.get("package").getAsString();
+        Set<String> ids = new HashSet<>();
+        for (JsonElement name : config.getAsJsonArray("mixins")) {
+            ClassNode mixin = CompatModuleContract.readClass(pkg + "." + name.getAsString());
+            AnnotationNode marker = annotation(mixin, CompatModuleContract.COMPAT_MIXIN);
+            assertNotNull(marker, name + " needs @CompatMixin");
+            String versions = String.valueOf(value(marker, "versions") == null ? "*"
+                : value(marker, "versions"));
+            assertDoesNotThrow(() -> VersionRange.parse(versions),
+                name + " has a bad version range");
+            String simple = mixin.name.substring(mixin.name.lastIndexOf('/') + 1);
+            assertTrue(ids.add(value(marker, "mod") + "." + simple), name + " repeats an id");
+
+            AnnotationNode target = annotation(mixin, CompatModuleContract.MIXIN);
+            if (value(target, "targets") != null) {
+                assertNotNull(annotation(mixin, CompatModuleContract.PSEUDO),
+                    name + " targets another mod's class by name, so it needs @Pseudo");
+                assertEquals(Boolean.FALSE, value(target, "remap"),
+                    name + " targets another mod's class, so it needs remap = false");
+            }
         }
     }
 

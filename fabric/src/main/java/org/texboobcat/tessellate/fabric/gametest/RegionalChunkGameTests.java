@@ -73,6 +73,12 @@ public final class RegionalChunkGameTests {
             helper, RegionalChunkGameTests::makeMockPlayer);
     }
 
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200, batch = "player-saves")
+    public void playerSavesWaitForTheirRegion(GameTestHelper helper) {
+        RegionalChunkGameTestCases.playerSavesWaitForTheirRegion(
+            helper, RegionalChunkGameTests::makeMockPlayer);
+    }
+
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200)
     public void pathfindingIsConcurrentOnRegionWorkers(GameTestHelper helper) {
         RegionalChunkGameTestCases.pathfindingIsConcurrentOnRegionWorkers(helper);

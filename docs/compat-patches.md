@@ -46,7 +46,7 @@ No coremod is needed.
 | `CompatModules` | The list of modules. |
 | `RuntimeHooks` | Installs a module's runtime hooks and records them in the ledger. |
 | `CompatPatchPlugin` | The mixin plugin that checks versions and runs the patches. |
-| `CompatMixin` | Annotation for a compat mixin, with its mod and versions. |
+| `CompatMixin` | Annotation for a compat mixin, with its mod, versions and any version prefix. |
 | `PatchLedger` | The status of every patch in this session. |
 | `WorkerChunkResolver` | Public API for mods that keep chunks outside the chunk map. |
 
@@ -85,25 +85,43 @@ Patches are written to keep working when the target mod changes:
 - Each patch and compat mixin has a version range. Outside it, the patch is skipped and shown as
   `unsupported version`. An excluded upper bound also excludes its pre-releases: `[1.0,2.0)` does
   not contain `2.0.0-beta.1`. A version such as `1.21.1-3.0.0` (Minecraft's version, then the
-  mod's) is only in the range `*`.
-- The audit checks every patch against the real releases. See [The audit](#the-audit).
+  mod's) is only in the range `*`, unless a compat mixin names the prefix with
+  `@CompatMixin(versionPrefix = "1.21.1-")`: the prefix is removed before the range is checked,
+  and a version without it is unsupported.
+- The audit checks every patch and compat mixin against the real releases. See
+  [The audit](#the-audit).
 
 ### The audit
 
-`./gradlew compatAudit` checks every patch against every mod release listed in
+`./gradlew compatAudit` checks every patch and compat mixin against every mod release listed in
 `common/src/test/resources/compat-audit.txt`. For each release it:
 
 1. downloads the jar from Modrinth's Maven repository,
 2. applies the patches to its class files, including those in nested jars,
 3. verifies the patched classes the way the JVM does when it loads them,
-4. for Fabric releases, repeats this with the symbol tables from Tessellate's Fabric jar.
+4. for Fabric releases, repeats this with the symbol tables from Tessellate's Fabric jar,
+5. checks each compat mixin for the mod against its class files, as Mixin would apply it. For
+   Fabric releases it checks the mixin as Tessellate's Fabric jar ships it.
+
+The mixin check covers what a release can break:
+- the target classes are there;
+- each `@Shadow` field is in the target, or is added to it by one of the mod's own mixins that
+  applies first, with the same `static`, `@Final` and type;
+- a final field the mixin writes is `@Mutable`;
+- each injector finds its methods and at least one injection point;
+- handler arguments and return types fit;
+- each implicit `@Local` matches exactly one local at the injection point.
+
+It models only the features the compat mixins use: `@Inject` and `@WrapOperation`; `@At` `HEAD`,
+`TAIL`, `RETURN` and `INVOKE`; `@Local`, `@Coerce`, `@Shadow`, `@Final` and `@Mutable`. A mixin
+that uses anything else fails the audit until `MixinAudit` learns it.
 
 Types are looked up in the release's own classes, Minecraft's and the JDK's, without loading
 anything. For Fabric, Minecraft types are looked up by their intermediary names. A type found in
 none of these is assumed to fit and listed after the results.
 
-The audit runs in CI as its own job. A patch that fails on a listed release fails the job, and so
-does a patch listed as `expect-fail` that starts to apply.
+The audit runs in CI as its own job. A patch or mixin that fails on a listed release in its range
+fails the job, and so does one listed as `expect-fail` that starts to apply.
 
 ## Supporting another mod
 
@@ -151,10 +169,10 @@ hook ids that start with `<mod>.`, and every patch in its module's mod and versi
 2. Run `./gradlew compatAudit`.
 3. If every patch applies and the release is newer than the top of the range, widen the range. It
    is the mod's `VERSIONS` constant, such as `SablePatches.VERSIONS`, which the module, patches and
-   anchor mixin share.
+   anchor mixin share. For a plain compat mixin, it is `@CompatMixin(versions = ...)`.
 4. If a patch fails, the audit prints what it expected and what it found. Update the patch. If the
    release cannot be patched, add `expect-fail=<patch id>` to its line with a comment giving the
-   reason.
+   reason. A mixin is listed by its id, `<mod>.<class name>`.
 
 ## Adding a patch
 
@@ -206,13 +224,20 @@ hook ids that start with `<mod>.`, and every patch in its module's mod and versi
 
 Plain mixins also work. Put them in `tessellate.compat.mixins.json`, mark them `@CompatMixin`, set
 `require = 0`, and set `remap = false` on the class with `remap = true` on any `@At` that targets a
-Minecraft member. Each one is in the ledger as `<mod>.<class name>`.
+Minecraft member. A mixin on a Minecraft class keeps `remap` on and is not `@Pseudo`; mark the
+members the other mod adds to it `@Shadow(remap = false)`. Each one is in the ledger as
+`<mod>.<class name>`.
 
 The plugin checks that every injector injected into at least one of the mixin's targets, and
 records the mixin as failed when one did not. An injector that misses only some of several targets
 is not caught, so give each target its own mixin where that matters. The config is not `required`,
 so a mixin that cannot apply, such as one whose `@Shadow` field is missing in a release, is dropped
 with a warning and recorded as failed.
+
+Add every release in the mixin's range to `compat-audit.txt` so the audit checks it. See
+[The audit](#the-audit) for what it checks. A `@Shadow` of a field that the other mod adds to a
+Minecraft class makes the annotation processor warn that it cannot find the target. Mark that
+field `@SuppressWarnings("target")`, since the audit checks it instead.
 
 A mixin suits a self-contained injection at a stable point. A `ClassPatch` can also change modifiers,
 match methods by shape across versions, and reach call sites that move between releases.
@@ -430,3 +455,23 @@ is not patched.
   this needs the resolver checked again.
 - A new Sable release needs an audit run before the patches apply to it. The version range keeps the
   patches off unaudited releases.
+
+## Other mods
+
+Plain [compat mixins](#mixin-or-classpatch), not `ClassPatch`es: each is a self-contained injection
+and none is in a `CompatModule`. Ids are `<mod>.<class name>`. Their `@At` targets name no Minecraft
+members; Minecraft types in handlers and `@Shadow`s are remapped with the jar. `compatAudit` checks
+each one against every release in its range, for every loader the mod ships for: 131 releases in
+all. In-game testing has been on NeoForge, and not of every release.
+
+| Mod | Release | Mixins | Change |
+| --- | --- | --- | --- |
+| Jade | 15.6.0 to 15.11.1 | `BlockAccessorImplMixin`, `EntityAccessorImplMixin` | Server data providers run on the main thread without a lease. The target block's chunk (`TessellateApi.leaseRegion`) or the entity (with its neighbouring cells) is leased before the provider lookup. |
+| Lithostitched | 1.6.8 to 1.8.1 | `VillagerTypeMixin` | `VillagerType.TYPE_TO_TAG_CACHE` becomes a `ConcurrentHashMap`; villager lookups on workers fill it. |
+| Simple Voice Chat | 2.6.0 to 2.6.28 | `ServerProcessThreadMixin`, `ServerKeepAliveMixin`, `AudioSenderImplMixin` | The voice thread's connect and disconnect events, plugin callbacks and reconnect run through `MinecraftServer.execute`, in order. A connect or reconnect for a player who has left by then is dropped; disconnects always run. A player still online is leased first. The plugin API's `AUDIO_SENDERS` becomes a `ConcurrentHashMap`. |
+| Hunger Strike | 9.0.0 | `ExtendedPlayerMixin` | The static `startHungerMap`, written by every player tick, becomes a `ConcurrentHashMap`. Server player ticks run on the main thread, so this is defensive there; in singleplayer the client thread writes the same map. |
+
+Jade and Simple Voice Chat inject into javac-named lambdas, so a release that renames them is
+recorded as failed. Simple Voice Chat's keepalive lambda is `$3` up to 2.6.26 and `$5` from 2.6.27;
+the mixin names both. Simple Voice Chat reports its version as `1.21.1-2.6.24`, so its mixins set
+`versionPrefix = "1.21.1-"`.

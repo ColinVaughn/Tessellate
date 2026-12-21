@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- Autosave and logging out no longer save a player while their region ticks, which could crash
+  the server or leave the player's data unsaved.
+- Jade 15.6.0 to 15.11.1: server-side tooltip data no longer reads a block or entity while its
+  region ticks.
+- Lithostitched 1.6.8 to 1.8.1: picking a villager's type is safe on region threads.
+- Simple Voice Chat 2.6.0 to 2.6.28: voice chat connect, disconnect and reconnect events, and the
+  plugin callbacks for them, run on the server thread.
+- Hunger Strike 9.0.0: its shared start-of-tick hunger record is thread-safe.
+
 ## [1.3.1]
 
 ### Added

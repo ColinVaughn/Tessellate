@@ -23,4 +23,12 @@ public @interface CompatMixin {
 
     /** A {@link VersionRange}; the mixin is skipped outside it. */
     String versions() default "*";
+
+    /**
+     * Text the mod puts before its own version, such as {@code "1.21.1-"} for a mod that reports
+     * {@code 1.21.1-2.6.24}. It is removed before {@link #versions()} is checked, and a version
+     * that does not start with it is outside the range. Without it {@link VersionRange} refuses
+     * such a version from every range but {@code *}.
+     */
+    String versionPrefix() default "";
 }

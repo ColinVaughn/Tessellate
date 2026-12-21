@@ -4,10 +4,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -36,6 +39,7 @@ import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.Region;
+import org.texboobcat.tessellate.region.RegionTickState;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.RegionalLevelTicks;
 import org.texboobcat.tessellate.guard.RegionThreadContext;
@@ -775,6 +779,88 @@ public final class RegionalChunkGameTestCases {
         helper.succeed();
     }
 
+    // See PlayerListMixin: autosave and logout save a player whose region may still be ticking.
+    // Runs at the world spawn, which is already generated and away from the test grid that later
+    // batches reuse.
+    public static void playerSavesWaitForTheirRegion(GameTestHelper helper,
+            BiFunction<ServerLevel, String, ServerPlayer> mockPlayerFactory) {
+        BlockPos pos = helper.getLevel().getSharedSpawnPos();
+        whenRegionOwns(helper, pos,
+            () -> playerSavesWaitForTheirRegionBody(helper, mockPlayerFactory, pos));
+    }
+
+    private static void playerSavesWaitForTheirRegionBody(GameTestHelper helper,
+            BiFunction<ServerLevel, String, ServerPlayer> mockPlayerFactory, BlockPos pos) {
+        ServerLevel level = helper.getLevel();
+        LevelRegionIndex index = RegionTracker.index(level);
+        helper.assertTrue(index != null, "test level has no region index");
+        var playerList = level.getServer().getPlayerList();
+        ServerPlayer player = mockPlayerFactory.apply(level, "test-save-player");
+        try {
+            player.teleportTo(level, pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
+                Set.of(), 0.0F, 0.0F);
+            level.getChunkSource().move(player);
+            index.leaseChunk(player.chunkPosition().toLong());
+            Region region = index.regionForChunk(player.chunkPosition());
+            helper.assertTrue(region != null, "the save-test player's chunk has no region owner");
+            RegionTickState state = index.stateFor(region);
+            SaveProbe probe = new SaveProbe(state);
+            player.addEffect(probe);
+            assertSaveWaitsForRegion(helper, state, probe, playerList::saveAll,
+                "autosave saved players");
+            assertSaveWaitsForRegion(helper, state, probe, () -> playerList.remove(player),
+                "logout saved the player");
+        } finally {
+            if (playerList.getPlayer(player.getUUID()) != null) {
+                playerList.remove(player);
+            }
+            ChunkPos chunk = new ChunkPos(pos);
+            level.setChunkForced(chunk.x, chunk.z, false);
+        }
+        helper.succeed();
+    }
+
+    // Checking the region after the save returns is not enough: logout also leases the region
+    // when it removes the player, after the save. Saving a player saves its effects, so this
+    // effect sees the region as the save does.
+    private static final class SaveProbe extends MobEffectInstance {
+        private final RegionTickState state;
+        private final AtomicInteger saves = new AtomicInteger();
+        private final AtomicBoolean savedInFlight = new AtomicBoolean();
+
+        private SaveProbe(RegionTickState state) {
+            super(MobEffects.LUCK, MobEffectInstance.INFINITE_DURATION);
+            this.state = state;
+        }
+
+        @Override
+        public Tag save() {
+            this.saves.incrementAndGet();
+            if (this.state.isInFlight()) {
+                this.savedInFlight.set(true);
+            }
+            return super.save();
+        }
+    }
+
+    private static void assertSaveWaitsForRegion(GameTestHelper helper, RegionTickState state,
+            SaveProbe probe, Runnable save, String what) {
+        helper.assertTrue(Config.asyncRegionLoops && state.tryClaim(),
+            "could not claim the save-test player's region");
+        int savesBefore = probe.saves.get();
+        probe.savedInFlight.set(false);
+        var release = java.util.concurrent.CompletableFuture.runAsync(state::release,
+            java.util.concurrent.CompletableFuture.delayedExecutor(200, TimeUnit.MILLISECONDS));
+        try {
+            save.run();
+        } finally {
+            release.join();
+        }
+        helper.assertTrue(probe.saves.get() > savesBefore, what + " did not save the player");
+        helper.assertTrue(!probe.savedInFlight.get(),
+            what + " while its region was still ticking");
+    }
+
     // The test server ticks unthrottled, so 60 ticks can pass before a freshly forced test chunk
     // finishes loading and becomes entity-ticking. Start the AI window only once it is.
     public static void mobAiTicksOnRegionWorkers(GameTestHelper helper) {
@@ -1001,6 +1087,16 @@ public final class RegionalChunkGameTestCases {
                 level.blockEvent(pos, Blocks.SHULKER_BOX, 1, 0);
                 level.blockEvent(chestPos, Blocks.CHEST, 1, 1);
                 level.blockEvent(bellPos, Blocks.BELL, 1, Direction.NORTH.get3DDataValue());
+            })
+            // A region's packets replay once its tick ends. Ten ticks of the unthrottled test
+            // server can be 20 ms, shorter than a region's first ticks while classes still load.
+            .thenWaitUntil(() -> {
+                PhaseStats.Snapshot packets = PhaseStats.snapshot(
+                    PhaseStats.Phase.BLOCK_EVENT_PACKETS);
+                helper.assertTrue(packets.workerCalls() == before[1].workerCalls(),
+                    "a block-event packet was sent from a region worker: " + packets);
+                helper.assertTrue(packets.mainCalls() - before[1].mainCalls() >= 4,
+                    "block-event packets were not sent yet: " + packets);
             })
             .thenExecuteAfter(10, () -> {
                 ShulkerBoxBlockEntity box = (ShulkerBoxBlockEntity) level.getBlockEntity(pos);

@@ -80,6 +80,12 @@ public final class RegionalChunkGameTests {
             helper, RegionalChunkGameTests::makeNegotiatedMockPlayer);
     }
 
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "player-saves")
+    public static void playerSavesWaitForTheirRegion(GameTestHelper helper) {
+        RegionalChunkGameTestCases.playerSavesWaitForTheirRegion(
+            helper, RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 200)
     public static void pathfindingIsConcurrentOnRegionWorkers(GameTestHelper helper) {
         RegionalChunkGameTestCases.pathfindingIsConcurrentOnRegionWorkers(helper);
