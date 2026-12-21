@@ -18,6 +18,7 @@
     "EntityMixin",
     "EntityLookupMixin",
     "EntitySectionMixin",
+    "ExplosionMixin",
     "accessor.EntitySectionStorageAccessor",
     "LevelMixin",
     "LivingEntityTeleportMixin",

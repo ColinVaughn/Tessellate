@@ -22,7 +22,8 @@
   },
   "mixins": [
     "tessellate.mixins.json",
-    "tessellate.fabric.mixins.json"
+    "tessellate.fabric.mixins.json",
+    "tessellate.compat.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=${fabric_loader_version}",

@@ -58,7 +58,7 @@ class MainThreadTypesTest {
 
     @Test
     void apiVersionIsCurrent() {
-        assertEquals(2, TessellateApi.apiVersion());
+        assertEquals(3, TessellateApi.apiVersion());
     }
 
     @Test

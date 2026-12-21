@@ -42,9 +42,9 @@ public final class TessellateApi {
     /**
      * Version of this API. 1: the original calls (Tessellate 1.2.13 and older). 2: id
      * registration, leases, global and entity execution, the future-returning supply calls,
-     * ChunkPos/Entity/area ownership checks and the status queries.
+     * ChunkPos/Entity/area ownership checks and the status queries. 3: worker chunk resolvers.
      */
-    private static final int API_VERSION = 2;
+    private static final int API_VERSION = 3;
     private static final int ENTITY_HOPS = 3;
     private static final int ENTITY_LEASE_ATTEMPTS = 4;
 
@@ -69,7 +69,7 @@ public final class TessellateApi {
      * <p>Call after registration has completed (Fabric {@code onInitialize}, NeoForge
      * {@code FMLCommonSetupEvent}); on NeoForge a {@code DeferredHolder} cannot be resolved in the
      * mod constructor. {@link #registerMainThreadEntityId(ResourceLocation)} and the
-     * {@code tessellate:main_thread} tag avoid that timing entirely. Repeated registrations are
+     * {@code tessellate:main_thread} tag have no timing constraint. Repeated registrations are
      * harmless.
      *
      * <p>In asynchronous mode each main-thread tick waits for every region to finish, so register
@@ -99,6 +99,17 @@ public final class TessellateApi {
     }
 
     /**
+     * Lets region workers read chunks this mod keeps outside the vanilla chunk map, such as
+     * sub-level or ship plot chunks, instead of falling back to serial ticking. Call once during
+     * mod initialization; see {@link WorkerChunkResolver} for the threading rules. Since API
+     * version 3.
+     */
+    public static void registerWorkerChunkResolver(WorkerChunkResolver resolver) {
+        org.texboobcat.tessellate.region.WorkerChunkResolvers.register(
+            Objects.requireNonNull(resolver, "resolver"));
+    }
+
+    /**
      * Returns whether {@code type} ticks on the main thread, from any source: this API, the
      * {@code tessellate:main_thread} tag, the server config or Tessellate's compatibility rules.
      */
@@ -118,10 +129,9 @@ public final class TessellateApi {
     }
 
     /**
-     * Returns whether Tessellate is ticking regions in parallel right now. It starts false when
-     * disabled in config and turns false if Tessellate falls back to serial ticking, normally for
-     * the rest of the session ({@code /tessellate fallback reset} can turn it back on in dev
-     * mode), so query it each time rather than caching it.
+     * Returns whether Tessellate is ticking regions in parallel right now. False when disabled in
+     * config or after a fallback to serial ticking, which normally lasts the rest of the session.
+     * Can change at runtime, so query it each time rather than caching it.
      */
     public static boolean isParallelTickingActive() {
         return Config.regionsEnabled && Config.parallelTicking && RegionTracker.parallelAllowed()

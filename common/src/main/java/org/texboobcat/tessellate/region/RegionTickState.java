@@ -109,9 +109,11 @@ public final class RegionTickState {
             }
             Thread.onSpinWait();
         }
-        while (this.inFlight.get()) {
-            java.util.concurrent.locks.LockSupport.parkNanos(50_000L);
-        }
+        RegionWorkers.blockForRegions(() -> {
+            while (this.inFlight.get()) {
+                java.util.concurrent.locks.LockSupport.parkNanos(50_000L);
+            }
+        });
     }
 
     public void clearBlockEntityBuffer() {

@@ -19,6 +19,8 @@ import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.PathTypeCache;
@@ -27,6 +29,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.monster.Monster;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.api.TessellateApi;
+import org.texboobcat.tessellate.api.WorkerChunkResolver;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
@@ -43,6 +46,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
 // Checks the vanilla systems moved into the regional chunk task.
@@ -124,6 +129,8 @@ public final class RegionalChunkGameTestCases {
             "a non-loading chunk probe degraded region ticking");
 
         assertWorkerChunkFuture(helper, level, start);
+        assertResolvedEmptyChunk(helper, level, remoteChunkX + 3, remoteChunkZ + 3,
+            unavailableBefore);
         assertChunkPacketWaitsForOwner(helper, level, start, index, region);
 
         MainThreadBoundaries.Snapshot sectionBefore = MainThreadBoundaries.snapshot(
@@ -219,6 +226,37 @@ public final class RegionalChunkGameTestCases {
         }, () -> { }));
         helper.assertTrue(completed.get() && succeeded.get(),
             "a worker chunk future escaped to the main-thread distance manager");
+    }
+
+    // A resolver that owns one position and has no chunk there, as Sable's plot chunks do.
+    private static final AtomicLong EMPTY_RESOLVED_CHUNK = new AtomicLong(Long.MAX_VALUE);
+    private static final WorkerChunkResolver EMPTY_CHUNK_RESOLVER = (level, x, z, status) ->
+        ChunkPos.asLong(x, z) == EMPTY_RESOLVED_CHUNK.get()
+            ? ((LevelRegionIndex.RegionalChunkAccess) level.getChunkSource()).tessellate$emptyChunk()
+            : null;
+
+    // Sable answers getChunk there with an empty chunk and getChunkNow with null; workers must too.
+    private static void assertResolvedEmptyChunk(GameTestHelper helper, ServerLevel level,
+                                                 int chunkX, int chunkZ, long unavailableBefore) {
+        TessellateApi.registerWorkerChunkResolver(EMPTY_CHUNK_RESOLVER);
+        EMPTY_RESOLVED_CHUNK.set(ChunkPos.asLong(chunkX, chunkZ));
+        AtomicReference<Object> now = new AtomicReference<>();
+        AtomicReference<Object> loaded = new AtomicReference<>();
+        try {
+            RegionWorkers.runAllAndWait(List.of(() -> {
+                now.set(level.getChunkSource().getChunkNow(chunkX, chunkZ));
+                loaded.set(level.getChunk(chunkX, chunkZ, ChunkStatus.FULL, true));
+            }, () -> { }));
+        } finally {
+            EMPTY_RESOLVED_CHUNK.set(Long.MAX_VALUE);
+        }
+        helper.assertTrue(now.get() == null,
+            "worker getChunkNow returned " + now.get() + " for a resolver's empty chunk");
+        helper.assertTrue(loaded.get() instanceof EmptyLevelChunk,
+            "worker getChunk returned " + loaded.get() + " for a resolver's empty chunk");
+        helper.assertTrue(RegionTracker.unavailableChunks() == unavailableBefore
+                && RegionTracker.parallelAllowed(),
+            "a resolver's empty chunk degraded region ticking");
     }
 
     public static void compatibilityApiRunsOnLiveOwners(GameTestHelper helper) {

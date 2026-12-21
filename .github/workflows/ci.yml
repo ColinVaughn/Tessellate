@@ -44,3 +44,32 @@ jobs:
             fabric/build/fabric-gametest.xml
           if-no-files-found: ignore
           retention-days: 7
+
+  # Its own job so the main build is not slowed. Not path-filtered: a skipped required check would
+  # block merging, and a change outside the compat code (a version bump, a mapping) can break it.
+  compat-audit:
+    name: Compat audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Audit compat patches against the releases in compat-audit.txt
+        # Downloads every listed release from Modrinth's maven.
+        run: bash ./gradlew :common:compatAudit --no-daemon --stacktrace
+      - name: Upload failure reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compat-audit-reports
+          path: |
+            common/build/reports/tests/compatAudit/**
+            common/build/test-results/compatAudit/**
+          if-no-files-found: ignore
+          retention-days: 7

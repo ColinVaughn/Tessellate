@@ -16,7 +16,10 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.LocalMobCapCalculator;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.spongepowered.asm.mixin.Final;
@@ -39,6 +42,7 @@ import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.WorkerChunkResolvers;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -82,6 +86,14 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
     @Shadow
     @Nullable
     private NaturalSpawner.SpawnState lastSpawnState;
+
+    // Worker reads use this rather than ChunkMap's because mods with chunks outside the chunk map
+    // (e.g. Sable's plot chunks) hook this one.
+    @Shadow
+    @Nullable
+    private ChunkHolder getVisibleChunkIfPresent(long chunkPos) {
+        throw new AssertionError();
+    }
 
     @Unique
     private LevelRegionIndex.RegionalChunkWork tessellate$regionalChunkWork =
@@ -508,7 +520,9 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         cir.setReturnValue(tessellate$getChunkForWorker(x, z, status, load));
     }
 
-    // Vanilla rejects every off-thread getChunkNow call before checking loaded chunks.
+    // Vanilla rejects every off-thread getChunkNow call before checking loaded chunks. A resolver
+    // may answer with an empty chunk where it owns a position with no chunk, as getChunk does;
+    // getChunkNow reports no chunk there, as it does on the main thread.
     @Inject(method = "getChunkNow", at = @At("HEAD"), cancellable = true)
     private void tessellate$workerChunkNow(int x, int z,
             CallbackInfoReturnable<LevelChunk> cir) {
@@ -516,7 +530,8 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             return;
         }
         ChunkAccess chunk = tessellate$getChunkForWorker(x, z, ChunkStatus.FULL, false);
-        cir.setReturnValue(chunk instanceof LevelChunk levelChunk ? levelChunk : null);
+        cir.setReturnValue(chunk instanceof LevelChunk levelChunk
+            && !(chunk instanceof EmptyLevelChunk) ? levelChunk : null);
     }
 
     // The future API otherwise queues getChunkFutureMainThread, which can re-enter
@@ -533,16 +548,45 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             : CompletableFuture.completedFuture(ChunkResult.of(chunk)));
     }
 
+    // Held here rather than in a map keyed by level: the chunk references its level, so a weak
+    // map would keep every level alive. Two workers may each build one; either will do.
+    @Unique
+    @Nullable
+    private volatile EmptyLevelChunk tessellate$emptyChunk;
+
+    @Override
+    public EmptyLevelChunk tessellate$emptyChunk() {
+        EmptyLevelChunk chunk = this.tessellate$emptyChunk;
+        if (chunk == null) {
+            chunk = new EmptyLevelChunk(this.level, new ChunkPos(0, 0), this.level.registryAccess()
+                .registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS));
+            this.tessellate$emptyChunk = chunk;
+        }
+        return chunk;
+    }
+
     @Override
     @Nullable
     public ChunkAccess tessellate$getChunkForWorker(int x, int z, ChunkStatus status,
                                                     boolean load) {
-        ChunkHolder holder = this.tessellate$getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
+        ChunkHolder holder = this.getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
         if (holder != null) {
             ChunkAccess chunk = holder.getChunkIfPresent(status);
             if (chunk != null) {
                 return chunk;
             }
+            // A full chunk satisfies every status. Holders that mods manage themselves can
+            // complete only the full-chunk future and leave the per-status ones empty.
+            chunk = holder.getFullChunkFuture().getNow(ChunkHolder.UNLOADED_LEVEL_CHUNK)
+                .orElse(null);
+            if (chunk != null) {
+                return chunk;
+            }
+        }
+
+        ChunkAccess resolved = WorkerChunkResolvers.resolve(this.level, x, z, status);
+        if (resolved != null) {
+            return resolved;
         }
 
         // A requested load would block this worker on the main thread, which is waiting for it.

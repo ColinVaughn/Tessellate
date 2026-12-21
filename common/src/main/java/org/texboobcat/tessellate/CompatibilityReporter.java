@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
+import org.texboobcat.tessellate.compat.patch.PatchLedger;
 import org.texboobcat.tessellate.region.CompatibilityTicks;
 
 import javax.annotation.Nullable;
@@ -197,6 +198,7 @@ public final class CompatibilityReporter {
             - Affected entity type: `%s`
             - Affected block entity type: `%s`
             - Event ID: `%s`
+            - Compat patches: %s
 
             Reason: %s
 
@@ -213,7 +215,17 @@ public final class CompatibilityReporter {
                 report.tessellateVersion(), unknown(report.fallbackReasonCode()),
                 unknown(report.failureClass()), unknown(report.suspect().frame()),
                 unknown(report.entityTypeId()), unknown(report.blockEntityTypeId()),
-                report.eventId(), reason);
+                report.eventId(), compatPatches(), reason);
+    }
+
+    // Shows whether a patch for the suspected mod failed to apply, which changes the diagnosis.
+    private static String compatPatches() {
+        List<String> summary = PatchLedger.summary();
+        if (summary.isEmpty()) {
+            return "`none`";
+        }
+        return summary.stream().map(line -> "`" + line + "`")
+            .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private static String unknown(@Nullable String value) {

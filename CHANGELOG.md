@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.3.1]
+
+### Added
+- Built-in Sable support: Sable no longer forces serial ticking, and no longer crashes the server
+  when sub-levels change blocks on several region threads at once (#31). Covers Sable 1.0.4 to
+  2.0.6 on Fabric and NeoForge, except one neighbour-read patch on Fabric 2.0.0 and 2.0.1.
+  With a newer Sable, or with one of its block-change or physics-body patches disabled, regions
+  tick serially.
+- `/tessellate compat` lists the patches applied to other mods and their status.
+- Compatibility reports show whether patches for other mods applied.
+- `-Dtessellate.patches.disable` JVM flag turns off patches for other mods (patch ids, `sable.*`
+  or `*`).
+
+### Fixes
+- Region threads can read chunks from mods that manage their own chunk holders, such as Sable's
+  plot chunks, instead of falling back with `unloaded_chunk`.
+- Sable: a sub-level breaking blocks as it lands (on ice, for example) no longer hangs the
+  server.
+- Sable: the server no longer hangs when its physics tick waits for a region whose thread has
+  Sable block changes to apply, or pushes a sub-level (a sub-level landing on TNT, for example).
+- Sable: sub-level lookups by UUID, physics chunk tickets and Create contraptions joining a
+  physics scene are safe from region threads; a section can no longer be added to the physics
+  scene twice.
+- Explosions that reach blocks another region owns, such as a sub-level hit by TNT, break their
+  own region's blocks at once and the rest on the main thread, instead of writing them from the
+  wrong region thread.
+
+### API
+- New: `registerWorkerChunkResolver`, for mods that keep chunks outside the chunk map. API
+  version 3.
+
+### Performance
+- Sable block changes from region threads reach its physics in batches (0.6 to 19 TPS in a
+  four-region observer-clock benchmark).
+
 ## [1.3.0]
 
 ### Changes

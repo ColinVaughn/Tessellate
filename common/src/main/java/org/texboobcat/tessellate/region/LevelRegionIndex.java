@@ -52,6 +52,8 @@ public final class LevelRegionIndex implements RegionizerListener {
         RegionalChunkWork tessellate$regionalChunkWork();
         @Nullable ChunkAccess tessellate$getChunkForWorker(int x, int z, ChunkStatus status,
                                                            boolean load);
+        /** An always-empty chunk of this level, for worker reads of positions with no chunk. */
+        net.minecraft.world.level.chunk.EmptyLevelChunk tessellate$emptyChunk();
     }
 
     public record RegionalChunkWork(
@@ -566,6 +568,9 @@ public final class LevelRegionIndex implements RegionizerListener {
                         blockEntities.getOrDefault(region.id(), List.of()), entityConsumer,
                         tickEntityPhase, levelAccess, chunkWork, eventDrain);
                 } finally {
+                    // Flush compat batches while still claimed; after release() the region's next
+                    // tick could race the flush.
+                    RegionWorkers.runTaskEndHooksNow();
                     item.state().release();
                     DeferredMainThreadWork.deferForRegion(
                         MainThreadBoundaries.Boundary.CHUNK_PLAYER_BROADCASTS,
