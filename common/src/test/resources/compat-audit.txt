@@ -1,11 +1,14 @@
-# Mod releases that ./gradlew compatAudit checks Tessellate's compat patches against.
+# Mod releases that ./gradlew compatAudit checks Tessellate's compat patches and mixins against.
 # One release per line: loader (fabric or neoforge), Modrinth project, Modrinth version id, version
 # (the audit checks it against the jar).
 # To add a release, append its line; the version id is on the release's Modrinth page or from
 # https://api.modrinth.com/v2/project/<project>/version
 #
-# A release a patch cannot apply to can list it as expect-fail=<patch id>[,<patch id>], with the
-# reason in a comment. The audit fails if such a patch starts applying, so the list stays honest.
+# A release a patch or mixin cannot apply to can list it as expect-fail=<id>[,<id>], with the
+# reason in a comment. The audit fails if one starts applying, so the list stays honest.
+# A mixin's id is <mod>.<class name>, as in /tessellate compat.
+#
+# Sable
 fabric   sable TPaVyX4f 1.0.4
 neoforge sable hYzKWPNY 1.0.4
 fabric   sable NpEpcLXa 1.0.5
@@ -34,3 +37,143 @@ fabric   sable e11C0I1A 2.0.5
 neoforge sable U678xqle 2.0.5
 fabric   sable OLG7vDD6 2.0.6
 neoforge sable fg9dTRz9 2.0.6
+
+# Jade: jade.BlockAccessorImplMixin, jade.EntityAccessorImplMixin
+neoforge jade S2SDGdBv 15.6.0+neoforge
+fabric   jade f5Sf7pxS 15.7.0+fabric
+neoforge jade zoXpBSpm 15.7.1+neoforge
+fabric   jade kpUj7epW 15.8.0+fabric
+neoforge jade rAMQlzqw 15.8.1+neoforge
+fabric   jade NX5NMF25 15.8.2+fabric
+neoforge jade u8W1Jbpo 15.8.2+neoforge
+fabric   jade 1Ucj3FzM 15.8.3+fabric
+neoforge jade ALpv8KVb 15.8.3+neoforge
+fabric   jade LFgwBTe9 15.9.0+fabric
+neoforge jade 6drvdhDm 15.9.0+neoforge
+fabric   jade hM4x4Hcn 15.9.1+fabric
+neoforge jade BYimLFOQ 15.9.1+neoforge
+fabric   jade pA0xvozk 15.9.2+fabric
+neoforge jade JkFFfEao 15.9.2+neoforge
+fabric   jade sbzn5jqB 15.9.3+fabric
+neoforge jade 3x01MocY 15.9.3+neoforge
+neoforge jade ErF9rUGQ 15.9.4+neoforge
+fabric   jade NSxMqEgR 15.10.0+fabric
+neoforge jade jBPaSUDN 15.10.0+neoforge
+fabric   jade aYVY3zTC 15.10.1+fabric
+neoforge jade 2P7THd8J 15.10.1+neoforge
+fabric   jade PtcHhnOY 15.10.2+fabric
+neoforge jade iku9fmp8 15.10.2+neoforge
+neoforge jade 43sRR8f6 15.10.3+neoforge
+fabric   jade anDPp1Qs 15.10.4+fabric
+neoforge jade VGRMP69T 15.10.4+neoforge
+fabric   jade 5Sbkzz4O 15.10.5+fabric
+neoforge jade yd8FKCmx 15.10.5+neoforge
+fabric   jade A416FkrB 15.10.6+fabric
+fabric   jade adpNvTZS 15.10.6+fabric
+neoforge jade eYz2YBGT 15.10.6+neoforge
+neoforge jade j3kLnyzH 15.11.0+neoforge
+fabric   jade UyQM9mfd 15.11.1+fabric
+
+# Lithostitched: lithostitched.VillagerTypeMixin
+fabric   lithostitched Awf91DUj 1.6.8
+neoforge lithostitched nWAodGqn 1.6.8
+fabric   lithostitched DqSiUObM 1.7.0
+neoforge lithostitched 29zrKXCQ 1.7.0
+fabric   lithostitched s3lXDw5k 1.7.1
+neoforge lithostitched zilMIERn 1.7.1
+fabric   lithostitched fC8zqqCw 1.7.2
+neoforge lithostitched IONexlgI 1.7.2
+fabric   lithostitched k6rZFn8O 1.7.3
+neoforge lithostitched 3yrFEAmj 1.7.3
+fabric   lithostitched eGXtrbjv 1.7.5
+neoforge lithostitched 2L1EEQuD 1.7.5
+fabric   lithostitched VlrjQMuR 1.7.6
+neoforge lithostitched rs8lbH3l 1.7.6
+fabric   lithostitched UrEAYvpA 1.7.7
+neoforge lithostitched Nf30FMLg 1.7.7
+fabric   lithostitched aHB4JwVm 1.7.8
+neoforge lithostitched vIIBwaTC 1.7.8
+fabric   lithostitched ZjFsh9FY 1.7.9
+neoforge lithostitched wiffJSbz 1.7.9
+fabric   lithostitched rDSTrJc3 1.7.10+beta3
+neoforge lithostitched cSWf6M1G 1.7.10+beta3
+fabric   lithostitched i8FWtMyK 1.7.10+beta4
+neoforge lithostitched 4mhJgBQx 1.7.10+beta4
+fabric   lithostitched W6NUEdBO 1.7.11
+neoforge lithostitched a9fuYUVh 1.7.11
+fabric   lithostitched xziCgMIU 1.7.12
+neoforge lithostitched vioNV2Gt 1.7.12
+fabric   lithostitched JWtSqSeY 1.7.13
+neoforge lithostitched qPASucBM 1.7.13
+fabric   lithostitched nGdaID4W 1.8.0+beta4
+neoforge lithostitched 81DDKTGJ 1.8.0+beta4
+fabric   lithostitched vPyJwd70 1.8.0+beta5
+fabric   lithostitched LC0qLyud 1.8.0+beta6
+neoforge lithostitched xDAotknu 1.8.0+beta6
+fabric   lithostitched eN30OQaU 1.8.0
+neoforge lithostitched sPmtDq1X 1.8.0
+fabric   lithostitched GZFp8lnS 1.8.1
+neoforge lithostitched cZu4cHY3 1.8.1
+
+# Simple Voice Chat (mod id voicechat): voicechat.AudioSenderImplMixin,
+# voicechat.ServerKeepAliveMixin, voicechat.ServerProcessThreadMixin. No Fabric 2.6.8 was released.
+fabric   simple-voice-chat rXd152U8 1.21.1-2.6.0
+neoforge simple-voice-chat AQiWoL9h 1.21.1-2.6.0
+fabric   simple-voice-chat QBGfMxaR 1.21.1-2.6.1
+neoforge simple-voice-chat zcRU0iPX 1.21.1-2.6.1
+fabric   simple-voice-chat ouJGjE4b 1.21.1-2.6.2
+neoforge simple-voice-chat o3Y9NVDA 1.21.1-2.6.2
+fabric   simple-voice-chat fvjfjHNf 1.21.1-2.6.3
+neoforge simple-voice-chat dpS4V7MI 1.21.1-2.6.3
+fabric   simple-voice-chat L0v7B4SR 1.21.1-2.6.4
+neoforge simple-voice-chat GAjKFWUF 1.21.1-2.6.4
+fabric   simple-voice-chat PFZZqJrl 1.21.1-2.6.5
+neoforge simple-voice-chat X0DpctdR 1.21.1-2.6.5
+fabric   simple-voice-chat DqM4TqJA 1.21.1-2.6.6
+neoforge simple-voice-chat xPCSVWfI 1.21.1-2.6.6
+fabric   simple-voice-chat kW1iWRy4 1.21.1-2.6.7
+neoforge simple-voice-chat mBIGDJAR 1.21.1-2.6.7
+neoforge simple-voice-chat TJXfhyx3 1.21.1-2.6.8
+fabric   simple-voice-chat a6L6qSAU 1.21.1-2.6.9
+neoforge simple-voice-chat gG2bQbgU 1.21.1-2.6.9
+fabric   simple-voice-chat eLYuxqom 1.21.1-2.6.10
+neoforge simple-voice-chat uzux0UJ2 1.21.1-2.6.10
+fabric   simple-voice-chat nhQ1beo9 1.21.1-2.6.11
+neoforge simple-voice-chat FgFHypOW 1.21.1-2.6.11
+fabric   simple-voice-chat a5dpsZGN 1.21.1-2.6.12
+neoforge simple-voice-chat WxJDv3oM 1.21.1-2.6.12
+fabric   simple-voice-chat ISZnc2rp 1.21.1-2.6.13
+neoforge simple-voice-chat JinX6hY2 1.21.1-2.6.13
+fabric   simple-voice-chat Flz6iR75 1.21.1-2.6.14
+neoforge simple-voice-chat BhWeUeeg 1.21.1-2.6.14
+fabric   simple-voice-chat xYxEFqX5 1.21.1-2.6.15
+neoforge simple-voice-chat zJuMA3Ya 1.21.1-2.6.15
+fabric   simple-voice-chat x8XxZ0Cg 1.21.1-2.6.16
+neoforge simple-voice-chat rGX4hrtP 1.21.1-2.6.16
+fabric   simple-voice-chat CFP1TPw9 1.21.1-2.6.17
+neoforge simple-voice-chat 6rT2RWh6 1.21.1-2.6.17
+fabric   simple-voice-chat RMvAyxuK 1.21.1-2.6.18
+neoforge simple-voice-chat eFhbQnrh 1.21.1-2.6.18
+fabric   simple-voice-chat fcmYFWE2 1.21.1-2.6.19
+neoforge simple-voice-chat pVcxgOYC 1.21.1-2.6.19
+fabric   simple-voice-chat IttovdN3 1.21.1-2.6.20
+neoforge simple-voice-chat 8xOu3Um5 1.21.1-2.6.20
+fabric   simple-voice-chat jd1cFrJn 1.21.1-2.6.21
+neoforge simple-voice-chat dbzBkplC 1.21.1-2.6.21
+fabric   simple-voice-chat VS5X7jZd 1.21.1-2.6.22
+neoforge simple-voice-chat 2s7zUspF 1.21.1-2.6.22
+fabric   simple-voice-chat IuO0uiwO 1.21.1-2.6.23
+neoforge simple-voice-chat Dv1fH2I2 1.21.1-2.6.23
+fabric   simple-voice-chat 6PKCVne5 1.21.1-2.6.24
+neoforge simple-voice-chat qqNx1Yjm 1.21.1-2.6.24
+fabric   simple-voice-chat TpkODIVZ 1.21.1-2.6.25
+neoforge simple-voice-chat KDRDUnk4 1.21.1-2.6.25
+fabric   simple-voice-chat zdIS5aiv 1.21.1-2.6.26
+neoforge simple-voice-chat BdfNq5zU 1.21.1-2.6.26
+fabric   simple-voice-chat dyhq1XyO 1.21.1-2.6.27
+neoforge simple-voice-chat iR08ksVF 1.21.1-2.6.27
+fabric   simple-voice-chat qhaeuCW2 1.21.1-2.6.28
+neoforge simple-voice-chat 1xbK8gcD 1.21.1-2.6.28
+
+# Hunger Strike (mod id hungerstrike): hungerstrike.ExtendedPlayerMixin. NeoForge only.
+neoforge hunger-strike xoDiG9Dt 9.0.0

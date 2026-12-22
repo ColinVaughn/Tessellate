@@ -15,7 +15,8 @@ repositories {
     }
 }
 
-// Mod releases the compat patches are audited against: see src/test/resources/compat-audit.txt.
+// Mod releases the compat patches and mixins are audited against: see
+// src/test/resources/compat-audit.txt.
 // A malformed line would otherwise surface as a misleading audit failure (a "null" version, or a
 // Fabric release checked with Mojang names).
 def compatAuditReleases = file('src/test/resources/compat-audit.txt').readLines()
@@ -57,7 +58,7 @@ tasks.named('test', Test) {
 // Covers both loaders' names. Run after adding a release or changing a patch.
 tasks.register('compatAudit', Test) {
     group = 'verification'
-    description = 'Checks the compat patches against every mod release in compat-audit.txt.'
+    description = 'Checks the compat patches and mixins against every mod release in compat-audit.txt.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform {

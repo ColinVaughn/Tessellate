@@ -50,6 +50,23 @@ class InjectorCheckTest {
         assertEquals(List.of("onTick"), InjectorCheck.missing(target, mixin()));
     }
 
+    @Test
+    void wrapOperationAndRedirectHandlersAreChecked() {
+        for (String injector : List.of(
+            "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;",
+            "Lorg/spongepowered/asm/mixin/injection/Redirect;")) {
+            ClassNode mixin = mixin(injector);
+            ClassNode missed = target();
+            addMerged(missed, "handler$zza000$onTick", MIXIN.replace('/', '.'));
+            assertEquals(List.of("onTick"), InjectorCheck.missing(missed, mixin), injector);
+
+            ClassNode hit = target();
+            addMerged(hit, "handler$zza000$onTick", MIXIN.replace('/', '.'));
+            callFromTick(hit, "handler$zza000$onTick");
+            assertEquals(List.of(), InjectorCheck.missing(hit, mixin), injector);
+        }
+    }
+
     private static ClassNode target() {
         ClassNode node = new ClassNode();
         node.name = "test/Target";
@@ -61,11 +78,14 @@ class InjectorCheckTest {
     }
 
     private static ClassNode mixin() {
+        return mixin("Lorg/spongepowered/asm/mixin/injection/Inject;");
+    }
+
+    private static ClassNode mixin(String injector) {
         ClassNode node = new ClassNode();
         node.name = MIXIN;
         MethodNode handler = new MethodNode(Opcodes.ACC_PRIVATE, "onTick", "()V", null, null);
-        handler.visibleAnnotations = new ArrayList<>(List.of(
-            new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Inject;")));
+        handler.visibleAnnotations = new ArrayList<>(List.of(new AnnotationNode(injector)));
         node.methods.add(handler);
         return node;
     }

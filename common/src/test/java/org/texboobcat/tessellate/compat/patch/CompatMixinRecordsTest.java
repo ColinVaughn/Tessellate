@@ -77,6 +77,50 @@ class CompatMixinRecordsTest {
     }
 
     @Test
+    void aVersionPrefixIsRemovedBeforeTheRangeIsChecked() throws Throwable {
+        Run run = run("", "1.21.1-2.0.6", prefixed(TICK_MIXIN, "1.21.1-", SABLE_RANGE));
+
+        assertTrue(run.shouldApply("test.A", TICK_MIXIN));
+        assertEquals(List.of(TICK_ID + "|PENDING|"), run.ledger(TICK_ID));
+    }
+
+    @Test
+    void aPrefixedVersionOutsideTheRangeIsRecordedUnsupported() throws Throwable {
+        Run run = run("", "1.21.1-2.0.7", prefixed(TICK_MIXIN, "1.21.1-", SABLE_RANGE));
+
+        assertFalse(run.shouldApply("test.A", TICK_MIXIN));
+        assertEquals(List.of(TICK_ID + "|UNSUPPORTED_VERSION|sable 1.21.1-2.0.7 is outside "
+            + "1.21.1-" + SABLE_RANGE), run.ledger(TICK_ID));
+    }
+
+    @Test
+    void aVersionWithoutThePrefixIsRecordedUnsupported() throws Throwable {
+        Run run = run("", "1.21.4-2.0.6", prefixed(TICK_MIXIN, "1.21.1-", SABLE_RANGE));
+
+        assertFalse(run.shouldApply("test.A", TICK_MIXIN));
+        assertEquals(List.of(TICK_ID + "|UNSUPPORTED_VERSION|sable 1.21.4-2.0.6 is outside "
+            + "1.21.1-" + SABLE_RANGE), run.ledger(TICK_ID));
+    }
+
+    @Test
+    void anyVersionWithThePrefixIsInTheAnyRange() throws Throwable {
+        Run any = run("", "1.21.1-9.9.9", prefixed(TICK_MIXIN, "1.21.1-", "*"));
+        assertTrue(any.shouldApply("test.A", TICK_MIXIN));
+
+        Run other = run("", "1.21.4-9.9.9", prefixed(TICK_MIXIN, "1.21.1-", "*"));
+        assertFalse(other.shouldApply("test.A", TICK_MIXIN));
+    }
+
+    @Test
+    void withoutAPrefixAMinecraftPrefixedVersionIsStillRefused() throws Throwable {
+        Run run = run("", "1.21.1-2.0.6", mixin(TICK_MIXIN, "sable", SABLE_RANGE));
+
+        assertFalse(run.shouldApply("test.A", TICK_MIXIN));
+        assertEquals(List.of(TICK_ID + "|UNSUPPORTED_VERSION|sable 1.21.1-2.0.6 is outside "
+            + SABLE_RANGE), run.ledger(TICK_ID));
+    }
+
+    @Test
     void aCompatMixinForAModNotInstalledIsNotRecorded() throws Throwable {
         Run run = run("", "2.0.6", mixin("test.compat.OtherMixin", "othermod", "[1.0,2.0]"));
 
@@ -220,6 +264,13 @@ class CompatMixinRecordsTest {
             method.instructions.add(new InsnNode(Opcodes.RETURN));
             node.methods.add(method);
         }
+        return node;
+    }
+
+    // A Sable compat mixin whose versions follow a prefix.
+    static ClassNode prefixed(String binaryName, String prefix, String versions) {
+        ClassNode node = mixin(binaryName, "sable", versions);
+        node.invisibleAnnotations.get(0).values.addAll(List.of("versionPrefix", prefix));
         return node;
     }
 

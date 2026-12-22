@@ -10,10 +10,10 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.guard.RegionThreadContext;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
+import org.texboobcat.tessellate.region.EntityLeases;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.MainThreadTypes;
-import org.texboobcat.tessellate.region.RegionSectionPos;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
 
@@ -46,7 +46,6 @@ public final class TessellateApi {
      */
     private static final int API_VERSION = 3;
     private static final int ENTITY_HOPS = 3;
-    private static final int ENTITY_LEASE_ATTEMPTS = 4;
 
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private static final StackWalker CALLERS =
@@ -413,25 +412,8 @@ public final class TessellateApi {
         });
     }
 
-    // A region keeps ticking an entity that has stepped into the unowned buffer cell beside it
-    // until its section change replays, so leasing only the owner of the entity's cell is not
-    // enough: wait for the owners of the neighbouring cells too. Once the position read after a
-    // lease falls in an already-leased cell, the entity cannot move until this task returns.
     private static void leaseEntity(ServerLevel level, Entity entity) {
-        LevelRegionIndex index = RegionTracker.index(level);
-        if (index == null || !Config.asyncRegionLoops) {
-            return;
-        }
-        int shift = index.regionizer().sectionShift();
-        long leased = Long.MIN_VALUE;
-        for (int attempt = 0; attempt < ENTITY_LEASE_ATTEMPTS; attempt++) {
-            long cell = RegionSectionPos.fromChunkLong(entity.chunkPosition().toLong(), shift);
-            if (cell == leased) {
-                return;
-            }
-            index.leaseCellAndNeighbours(cell);
-            leased = cell;
-        }
+        EntityLeases.lease(level, entity);
     }
 
     private static ServerLevel serverLevel(Entity entity) {

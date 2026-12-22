@@ -33,6 +33,7 @@
     "NaturalSpawnerSpawnStateInvoker",
     "NaturalSpawnerSpawnStateMixin",
     "PacketUtilsMixin",
+    "PlayerListMixin",
     "accessor.PersistentEntitySectionManagerAccessor",
     "PersistentEntitySectionManagerMixin",
     "RaidMixin",

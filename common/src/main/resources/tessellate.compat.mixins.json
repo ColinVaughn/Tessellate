@@ -5,7 +5,14 @@
   "plugin": "org.texboobcat.tessellate.compat.patch.CompatPatchPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "SableAnchorMixin"
+    "SableAnchorMixin",
+    "hungerstrike.ExtendedPlayerMixin",
+    "jade.BlockAccessorImplMixin",
+    "jade.EntityAccessorImplMixin",
+    "lithostitched.VillagerTypeMixin",
+    "voicechat.AudioSenderImplMixin",
+    "voicechat.ServerKeepAliveMixin",
+    "voicechat.ServerProcessThreadMixin"
   ],
   "client": [
   ],

@@ -122,11 +122,11 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
         if (PatchSwitches.isDisabled(id)) {
             status = PatchRecord.Status.DISABLED;
             LOGGER.info("tessellate: compat mixin {} disabled", id);
-        } else if (!VersionRange.parse(compat.versions()).contains(version.get())) {
+        } else if (!compat.covers(version.get())) {
             status = PatchRecord.Status.UNSUPPORTED_VERSION;
-            detail = compat.modId() + " " + version.get() + " is outside " + compat.versions();
+            detail = compat.modId() + " " + version.get() + " is outside " + compat.describe();
             LOGGER.warn("tessellate: not applying compat mixin {}: written for {} {}, found {}",
-                id, compat.modId(), compat.versions(), version.get());
+                id, compat.modId(), compat.describe(), version.get());
         }
         if (!this.anchors.contains(mixinClassName)) {
             PatchLedger.modVersion(compat.modId(), version.get());
@@ -308,7 +308,7 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
         }
     }
 
-    record Marker(String modId, String versions) {
+    record Marker(String modId, String versions, String versionPrefix) {
 
         static Optional<Marker> of(ClassNode mixin) {
             if (mixin == null || mixin.invisibleAnnotations == null) {
@@ -318,7 +318,21 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
                 .filter(annotation -> COMPAT_MIXIN.equals(annotation.desc))
                 .findFirst()
                 .map(annotation -> new Marker(annotationValue(annotation, "mod", ""),
-                    annotationValue(annotation, "versions", "*")));
+                    annotationValue(annotation, "versions", "*"),
+                    annotationValue(annotation, "versionPrefix", "")));
+        }
+
+        /** Whether the installed version is in range, once {@link #versionPrefix} is removed. */
+        boolean covers(String version) {
+            if (this.versionPrefix.isEmpty()) {
+                return VersionRange.parse(this.versions).contains(version);
+            }
+            return version.startsWith(this.versionPrefix) && VersionRange.parse(this.versions)
+                .contains(version.substring(this.versionPrefix.length()));
+        }
+
+        String describe() {
+            return this.versionPrefix + this.versions;
         }
 
         /** The id the ledger and the disable switch use: {@code <mod>.<simple class name>}. */

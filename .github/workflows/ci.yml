@@ -60,7 +60,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Audit compat patches against the releases in compat-audit.txt
+      - name: Audit compat patches and mixins against the releases in compat-audit.txt
         # Downloads every listed release from Modrinth's maven.
         run: bash ./gradlew :common:compatAudit --no-daemon --stacktrace
       - name: Upload failure reports

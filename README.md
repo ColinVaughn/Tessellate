@@ -296,6 +296,8 @@ which region block entities can call at the same time.
 
 Some mods are patched from Tessellate's side when there is no upstream fix. Sable 1.0.4 to 2.0.6, on
 Fabric and NeoForge, is patched as its classes load, so that its sub-levels can tick in parallel.
+Jade, Lithostitched, Simple Voice Chat and Hunger Strike have small mixin fixes for the releases
+they were checked against.
 `/tessellate compat` lists each patch and whether it applied. See
 [docs/compat-patches.md](docs/compat-patches.md).
 

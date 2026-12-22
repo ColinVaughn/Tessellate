@@ -103,7 +103,9 @@ machine.applyPendingUpgrades();
 
 The lease only waits for the regions that own that area; others keep running. A lease ends when
 the current main-thread task returns, so lease again in the next event instead of caching it.
-`leaseRegion` throws on a worker or any thread other than the server thread.
+`leaseRegion` throws on a worker or any thread other than the server thread. For one entity, use
+`executeOnEntity` instead: an entity just over a region border is still ticked by the neighbouring
+region, so leasing its position is not enough.
 
 ### Something that touches everything
 
@@ -325,7 +327,8 @@ Parallel natural spawning has its own fallback with the same codes; `/tessellate
 ### Patches from Tessellate's side
 
 When a widely used mod is unsafe on region threads and has no upstream fix, Tessellate may patch it
-as its classes load. Sable is patched this way. `/tessellate compat` lists the patches applied to
+as its classes load. Sable is patched this way, and Jade, Lithostitched, Simple Voice Chat and Hunger
+Strike have mixin fixes. `/tessellate compat` lists the patches applied to
 your mod. A fix in your mod is better: once it is released, the patch can be limited to older
 versions. [compat-patches.md](compat-patches.md) describes how the patches work.
 
