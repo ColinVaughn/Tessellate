@@ -11,6 +11,7 @@ import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.LocalMobCapCalculator;
@@ -37,11 +38,15 @@ import org.texboobcat.tessellate.guard.RegionThreadContext;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
+import org.texboobcat.tessellate.region.MissingChunks;
 import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.WorkCursor;
+import org.texboobcat.tessellate.region.MainThreadCalls;
+import org.texboobcat.tessellate.region.WorkerChunkCache;
 import org.texboobcat.tessellate.region.WorkerChunkResolvers;
 
 import java.util.ArrayList;
@@ -51,11 +56,12 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 
 // Region workers read loaded chunks from ChunkMap's volatile snapshot because vanilla getChunk
-// blocks on the main thread. A miss records the unavailable chunk and triggers serial fallback.
+// blocks on the main thread. After a miss, the main thread loads the chunk; see MainThreadCalls.
 @Mixin(ServerChunkCache.class)
 public abstract class ServerChunkCacheMixin implements LevelRegionIndex.RegionalChunkAccess {
 
@@ -87,8 +93,8 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
     @Nullable
     private NaturalSpawner.SpawnState lastSpawnState;
 
-    // Worker reads use this rather than ChunkMap's because mods with chunks outside the chunk map
-    // (e.g. Sable's plot chunks) hook this one.
+    // Not ChunkMap's: mods with chunks of their own, such as Sable's plot chunks, hook this one, and
+    // with C2ME ChunkMap's knows only C2ME's chunks.
     @Shadow
     @Nullable
     private ChunkHolder getVisibleChunkIfPresent(long chunkPos) {
@@ -97,7 +103,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
 
     @Unique
     private LevelRegionIndex.RegionalChunkWork tessellate$regionalChunkWork =
-        new LevelRegionIndex.RegionalChunkWork(region -> { }, () -> { },
+        new LevelRegionIndex.RegionalChunkWork(run -> () -> true, () -> { },
             region -> { }, () -> { });
 
     @Inject(method = "tickChunks", at = @At("HEAD"), cancellable = true)
@@ -159,15 +165,15 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         NaturalSpawner.SpawnState capturedSpawnState = spawnState;
         boolean spawnInChunkWork = !parallelSpawnAttempted;
         this.tessellate$regionalChunkWork = new LevelRegionIndex.RegionalChunkWork(
-            run -> tessellate$tickChunkList(
+            run -> tessellate$chunkStep(
                 regional.getOrDefault(run.region().id(), List.of()), run, capturedSpawnState,
                 eligibleChunks, inhabitedDelta, chunksRunNormally, randomTickSpeed,
                 periodicSpawnTick,
                 spawnInChunkWork),
-            () -> tessellate$tickChunkList(unowned, null, capturedSpawnState,
+            () -> tessellate$chunkStep(unowned, null, capturedSpawnState,
                 eligibleChunks, inhabitedDelta, chunksRunNormally, randomTickSpeed,
                 periodicSpawnTick,
-                spawnInChunkWork),
+                spawnInChunkWork).getAsBoolean(),
             region -> tessellate$broadcast(regional.getOrDefault(region.id(), List.of()),
                 MainThreadBoundaries.source(index.levelKey(), region.id())),
             () -> tessellate$finishGlobalChunkWork(index, unowned, chunksRunNormally));
@@ -246,26 +252,47 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         return this.tessellate$regionalChunkWork;
     }
 
+    // Ticks the chunks when it is run; see RegionalChunkWork.tickRegion.
     @Unique
-    private void tessellate$tickChunkList(List<LevelChunk> source,
-                                        LevelRegionIndex.RegionRun run,
-                                        NaturalSpawner.SpawnState spawnState,
-                                        LongSet eligibleChunks, long inhabitedDelta,
-                                        boolean chunksRunNormally, int randomTickSpeed,
-                                        boolean periodicSpawnTick, boolean spawnMobs) {
+    private BooleanSupplier tessellate$chunkStep(List<LevelChunk> source,
+                                               @Nullable LevelRegionIndex.RegionRun run,
+                                               NaturalSpawner.SpawnState spawnState,
+                                               LongSet eligibleChunks, long inhabitedDelta,
+                                               boolean chunksRunNormally, int randomTickSpeed,
+                                               boolean periodicSpawnTick, boolean spawnMobs) {
         if (!chunksRunNormally || source.isEmpty()) {
-            return;
+            return () -> true;
         }
 
-        List<LevelChunk> chunks = tessellate$filterTickChunks(source, run);
-        Util.shuffle(chunks, this.level.random);
+        WorkCursor<LevelChunk> chunks = new WorkCursor<>(() -> {
+            List<LevelChunk> due = tessellate$filterTickChunks(source, run);
+            Util.shuffle(due, this.level.random);
+            return due;
+        });
+        return () -> {
+            boolean mobSpawning =
+                this.level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING);
+            return chunks.advance(chunk -> {
+                if (tessellate$stillTicksIn(run, chunk)) {
+                    tessellate$tickChunk(chunk, spawnState, eligibleChunks, inhabitedDelta,
+                        randomTickSpeed, periodicSpawnTick, spawnMobs, mobSpawning);
+                }
+            });
+        };
+    }
 
-        boolean mobSpawning = this.level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING);
-
-        for (LevelChunk chunk : chunks) {
-            tessellate$tickChunk(chunk, spawnState, eligibleChunks, inhabitedDelta, randomTickSpeed,
-                periodicSpawnTick, spawnMobs, mobSpawning);
+    // A region that had to stop goes on in a later tick. By then the chunk may be unloaded, or in
+    // another region.
+    @Unique
+    private boolean tessellate$stillTicksIn(@Nullable LevelRegionIndex.RegionRun run,
+                                          LevelChunk chunk) {
+        if (run == null) {
+            return true;
         }
+        long pos = chunk.getPos().toLong();
+        ChunkHolder holder = this.getVisibleChunkIfPresent(pos);
+        return holder != null && holder.getTickingChunk() == chunk
+            && run.region().ownsChunkLong(pos);
     }
 
     @Unique
@@ -340,7 +367,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             ParallelNaturalSpawner.State parallelState, LongSet eligibleChunks,
             boolean periodicSpawnTick, Queue<Throwable> failures, List<Runnable> tasks) {
         for (Region region : index.regionizer().regions()) {
-            if (!index.regionIdle(region.id())) {
+            if (!index.regionIdle(region.id()) || !index.startedLastPass(region.id())) {
                 continue;
             }
             int slice = region.currentSlice();
@@ -440,17 +467,15 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         // These regions' chunks tick on this thread now; a still-running async task must finish.
         RegionWorkers.awaitAsyncTasks();
         for (Region region : index.regionizer().regions()) {
-            int slice = region.currentSlice();
-            LevelRegionIndex.RegionRun run = new LevelRegionIndex.RegionRun(region,
-                Math.max(1, region.tickDivisor()), slice);
-            tessellate$tickChunkList(regional.getOrDefault(region.id(), List.of()), run, spawnState,
+            LevelRegionIndex.RegionRun run = LevelRegionIndex.runFor(region);
+            tessellate$chunkStep(regional.getOrDefault(region.id(), List.of()), run, spawnState,
                 eligibleChunks, inhabitedDelta, true, randomTickSpeed, periodicSpawnTick,
-                spawnMobs);
+                spawnMobs).getAsBoolean();
             tessellate$broadcast(regional.getOrDefault(region.id(), List.of()),
                 MainThreadBoundaries.source(index.levelKey(), region.id()));
         }
-        tessellate$tickChunkList(unowned, null, spawnState, eligibleChunks, inhabitedDelta, true,
-            randomTickSpeed, periodicSpawnTick, spawnMobs);
+        tessellate$chunkStep(unowned, null, spawnState, eligibleChunks, inhabitedDelta, true,
+            randomTickSpeed, periodicSpawnTick, spawnMobs).getAsBoolean();
         if (this.level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING)) {
             MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.CUSTOM_SPAWNERS,
                 MainThreadBoundaries.globalSource(index.levelKey()),
@@ -462,7 +487,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             index.drainCapturedScheduledFallback();
         }
         this.tessellate$regionalChunkWork = new LevelRegionIndex.RegionalChunkWork(
-            run -> { }, () -> { }, region -> { }, () -> { });
+            run -> () -> true, () -> { }, region -> { }, () -> { });
     }
 
     @Unique
@@ -475,7 +500,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
 
     @Unique
     private void tessellate$getFullChunk(long chunkPos, Consumer<LevelChunk> consumer) {
-        ChunkHolder holder = this.tessellate$getVisibleChunkIfPresent(chunkPos);
+        ChunkHolder holder = this.getVisibleChunkIfPresent(chunkPos);
         if (holder != null) {
             holder.getFullChunkFuture().getNow(ChunkHolder.UNLOADED_LEVEL_CHUNK).ifSuccess(consumer);
         }
@@ -484,7 +509,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
     @Unique
     @Nullable
     private LevelChunk tessellate$getFullChunk(long chunkPos) {
-        ChunkHolder holder = this.tessellate$getVisibleChunkIfPresent(chunkPos);
+        ChunkHolder holder = this.getVisibleChunkIfPresent(chunkPos);
         if (holder == null) {
             return null;
         }
@@ -496,7 +521,7 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         MainThreadBoundaries.measure(
             MainThreadBoundaries.Boundary.CHUNK_PLAYER_BROADCASTS, source, () -> {
                 for (LevelChunk chunk : chunks) {
-                    ChunkHolder holder = this.tessellate$getVisibleChunkIfPresent(
+                    ChunkHolder holder = this.getVisibleChunkIfPresent(
                         chunk.getPos().toLong());
                     if (holder != null) {
                         holder.broadcastChanges(chunk);
@@ -520,6 +545,16 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         cir.setReturnValue(tessellate$getChunkForWorker(x, z, status, load));
     }
 
+    // A player that spectates an entity moves with it in its own tick. This changes chunk tickets.
+    @Inject(method = "move", at = @At("HEAD"), cancellable = true)
+    private void tessellate$movePlayerOnMain(ServerPlayer player, CallbackInfo ci) {
+        if (RegionWorkers.isWorkerThread()) {
+            DeferredMainThreadWork.defer(MainThreadBoundaries.Boundary.ENTITY_LIFECYCLE,
+                () -> ((ServerChunkCache) (Object) this).move(player));
+            ci.cancel();
+        }
+    }
+
     // Vanilla rejects every off-thread getChunkNow call before checking loaded chunks. A resolver
     // may answer with an empty chunk where it owns a position with no chunk, as getChunk does;
     // getChunkNow reports no chunk there, as it does on the main thread.
@@ -534,6 +569,16 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             && !(chunk instanceof EmptyLevelChunk) ? levelChunk : null);
     }
 
+    // Vanilla answers as soon as the chunk has a ticket, and then waits for the chunk when it is
+    // read, which a worker cannot do.
+    @Inject(method = "hasChunk", at = @At("HEAD"), cancellable = true)
+    private void tessellate$workerHasChunk(int x, int z, CallbackInfoReturnable<Boolean> cir) {
+        if (RegionWorkers.isWorkerThread()) {
+            ChunkAccess chunk = tessellate$getChunkForWorker(x, z, ChunkStatus.FULL, false);
+            cir.setReturnValue(chunk != null && !(chunk instanceof EmptyLevelChunk));
+        }
+    }
+
     // The future API otherwise queues getChunkFutureMainThread, which can re-enter
     // DistanceManager while the server thread is already draining its priority graph.
     @Inject(method = "getChunkFuture", at = @At("HEAD"), cancellable = true)
@@ -546,6 +591,16 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         cir.setReturnValue(chunk == null
             ? GenerationChunkHolder.UNLOADED_CHUNK_FUTURE
             : CompletableFuture.completedFuture(ChunkResult.of(chunk)));
+    }
+
+    @Override
+    public void tessellate$markUnsaved(int x, int z) {
+        ChunkHolder holder = this.getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
+        ChunkAccess chunk = holder == null ? null
+            : holder.getChunkIfPresentUnchecked(ChunkStatus.FULL);
+        if (chunk != null) {
+            chunk.setUnsaved(true);
+        }
     }
 
     // Held here rather than in a map keyed by level: the chunk references its level, so a weak
@@ -569,6 +624,24 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
     @Nullable
     public ChunkAccess tessellate$getChunkForWorker(int x, int z, ChunkStatus status,
                                                     boolean load) {
+        WorkerChunkCache cache = status == ChunkStatus.FULL ? RegionWorkers.chunkCache() : null;
+        if (cache == null) {
+            return tessellate$findForWorker(x, z, status, load);
+        }
+        LevelChunk seen = cache.get(this.level, x, z);
+        if (seen != null) {
+            return seen;
+        }
+        ChunkAccess found = tessellate$findForWorker(x, z, status, load);
+        if (found instanceof LevelChunk chunk) {
+            cache.offer(chunk, x, z);
+        }
+        return found;
+    }
+
+    @Unique
+    @Nullable
+    private ChunkAccess tessellate$findForWorker(int x, int z, ChunkStatus status, boolean load) {
         ChunkHolder holder = this.getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
         if (holder != null) {
             ChunkAccess chunk = holder.getChunkIfPresent(status);
@@ -589,22 +662,25 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             return resolved;
         }
 
-        // A requested load would block this worker on the main thread, which is waiting for it.
-        if (load) {
-            if (ParallelNaturalSpawner.active()) {
-                ParallelNaturalSpawner.degradeToSerial("unloaded_chunk",
-                    "a natural-spawn worker needed unloaded chunk [" + x + ", " + z
-                        + "] at status " + status);
-            } else {
-                RegionTracker.reportUnavailableChunk(x, z, status);
-            }
-        }
-        return null;
+        return load ? tessellate$loadForWorker(x, z, status) : null;
     }
 
     @Unique
     @Nullable
-    private ChunkHolder tessellate$getVisibleChunkIfPresent(long chunkPos) {
-        return ((ChunkMapInvoker) this.chunkMap).tessellate$getVisibleChunkIfPresent(chunkPos);
+    private ChunkAccess tessellate$loadForWorker(int x, int z, ChunkStatus status) {
+        if (MissingChunks.isEmpty(this.level, x, z)) {
+            return tessellate$emptyChunk();
+        }
+        if (ParallelNaturalSpawner.active()) {
+            ParallelNaturalSpawner.degradeToSerial("unloaded_chunk",
+                "a natural-spawn worker needed unloaded chunk [" + x + ", " + z
+                    + "] at status " + status);
+            return null;
+        }
+        ChunkAccess loaded = MainThreadCalls.loadChunk(this.level, x, z, status);
+        if (loaded == null) {
+            RegionTracker.reportUnavailableChunk(x, z, status);
+        }
+        return loaded;
     }
 }

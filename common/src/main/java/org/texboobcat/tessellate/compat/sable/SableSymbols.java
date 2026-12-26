@@ -4,10 +4,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Quaterniondc;
+import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
 import java.util.List;
@@ -75,6 +77,25 @@ final class SableSymbols {
         return SableHooks.memoIsCollisionShapeFullBlock(state, level, pos);
     }
 
+    static boolean hookAddObject(Object system, Object object) {
+        return SableHooks.addObject(system, object);
+    }
+
+    static boolean hookRemoveObject(Object system, Object object) {
+        return SableHooks.removeObject(system, object);
+    }
+
+    static java.util.Set<Object> hookConcurrentSet() {
+        return SableHooks.concurrentSet();
+    }
+
+    static boolean hookSkipUnseenChange(Object pipeline, SectionPos sectionPos,
+                                        LevelChunkSection section, int x, int y, int z,
+                                        BlockState oldState, BlockState newState) {
+        return SableHooks.skipUnseenChange(pipeline, sectionPos, section, x, y, z, oldState,
+            newState);
+    }
+
     static void hookEnterPhysicsStep(Object system) {
         SableHooks.enterPhysicsStep(system);
     }
@@ -126,6 +147,64 @@ final class SableSymbols {
     static boolean hookDeferTeleport(Object pipeline, Object body, Vector3dc position,
                                      Quaterniondc orientation) {
         return SableHooks.deferTeleport(pipeline, body, position, orientation);
+    }
+
+    static void hookHandleAdded(Object pipeline) {
+        SableHooks.handleAdded(pipeline);
+    }
+
+    static void hookRecordVelocities(Object container) {
+        SableHooks.recordVelocities(container);
+    }
+
+    static boolean hookLinearVelocity(Object pipeline, Object body, Vector3d into) {
+        return SableHooks.linearVelocity(pipeline, body, into);
+    }
+
+    static boolean hookAngularVelocity(Object pipeline, Object body, Vector3d into) {
+        return SableHooks.angularVelocity(pipeline, body, into);
+    }
+
+    static void hookLeaseLinkedRegions(Object container) {
+        SableHooks.leaseLinkedRegions(container);
+    }
+
+    static void hookUpdateLinks(Object container) {
+        SableHooks.updateLinks(container);
+    }
+
+    static boolean hookLeaseMovedBlocks(ServerLevel level, Object transform,
+                                        Iterable<BlockPos> blocks) {
+        return SableHooks.leaseMovedBlocks(level, transform, blocks);
+    }
+
+    static void hookNewPlotChunk(Object plot, ChunkPos pos) {
+        SableHooks.newPlotChunk(plot, pos);
+    }
+
+    static void hookSplitSubLevel(Object heatMap) {
+        SableHooks.splitSubLevel(heatMap);
+    }
+
+    static Vector3d hookSavedLinearVelocity(Object handle, Vector3d into) {
+        return SableHooks.savedLinearVelocity(handle, into);
+    }
+
+    static Vector3d hookSavedAngularVelocity(Object handle, Vector3d into) {
+        return SableHooks.savedAngularVelocity(handle, into);
+    }
+
+    static boolean hookSkipRemoved(Object system, Object subLevel, BlockPos pos,
+                                   BlockState oldState, BlockState newState, boolean notify) {
+        return SableHooks.skipRemoved(system, subLevel, pos, oldState, newState, notify);
+    }
+
+    static Object blocksBetween(BlockPos min, BlockPos max) {
+        return BlockPos.betweenClosed(min, max);
+    }
+
+    static Object hookCollisionBlocks(BlockPos min, BlockPos max, Object subLevel) {
+        return SableHooks.collisionBlocks(min, max, subLevel);
     }
 
     static boolean hookDeferWakeUp(Object pipeline, Object body) {

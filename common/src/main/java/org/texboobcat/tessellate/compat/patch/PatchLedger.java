@@ -62,7 +62,7 @@ public final class PatchLedger {
     }
 
     /**
-     * One line per patch that {@link CompatModule#requiredForParallel()} names and that was
+     * One line per patch or hook that {@link CompatModule#requiredForParallel()} names and that was
      * turned off, is outside its version range or failed, such as
      * {@code Sable 2.0.7 (sable.common-events.batch-physics-updates unsupported version)}. Empty
      * when region ticking may run in parallel. A patch whose class has not loaded yet does not

@@ -1,6 +1,10 @@
 package org.texboobcat.tessellate.mixin;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.server.level.ChunkMap;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
@@ -8,15 +12,20 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
+import org.texboobcat.tessellate.region.ConcurrentInt2ObjectMap;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.MainThreadCalls;
+
+import java.util.function.BooleanSupplier;
 
 // Feeds entity-ticking status changes to the regionizer as they happen.
 //
@@ -39,10 +48,42 @@ public abstract class ChunkMapMixin {
     @Final
     ServerLevel level;
 
+    @Shadow
+    @Final
+    @Mutable
+    private Int2ObjectMap<?> entityMap;
+
+    // Regions send the events of their entities through it; see TrackedEntityMixin.
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void tessellate$shareTrackedEntities(CallbackInfo ci) {
+        this.entityMap = new ConcurrentInt2ObjectMap<>();
+    }
+
     @Inject(method = "onFullChunkStatusChange", at = @At("HEAD"))
     private void tessellate$trackEntityTicking(ChunkPos chunkPos, FullChunkStatus status, CallbackInfo ci) {
         RegionTracker.onChunkStatusChange(
             this.level, chunkPos.toLong(), status.isOrAfter(FullChunkStatus.ENTITY_TICKING));
+    }
+
+    @WrapMethod(method = "processUnloads")
+    private void tessellate$holdMainThreadCalls(BooleanSupplier hasMoreTime,
+                                              Operation<Void> original) {
+        boolean held = MainThreadCalls.beginUnloads();
+        try {
+            original.call(hasMoreTime);
+        } finally {
+            MainThreadCalls.endUnloads(held);
+        }
+    }
+
+    // From here on, nothing finds the chunk any more. In the middle of a tick of its region, what
+    // the tick still did to it would be lost. Vanilla tries again later if something still uses it.
+    @WrapOperation(method = "processUnloads", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/level/ChunkHolder;getGenerationRefCount()I"))
+    private int tessellate$finishTickFirst(ChunkHolder holder, Operation<Integer> original) {
+        int uses = original.call(holder);
+        LevelRegionIndex index = uses == 0 ? RegionTracker.index(this.level) : null;
+        return index == null || index.finishTicksAround(holder.getPos().toLong()) ? uses : 1;
     }
 
     // Autosave is opportunistic. If the candidate's region is still finishing an asynchronous
@@ -70,8 +111,11 @@ public abstract class ChunkMapMixin {
             return;
         }
         LevelRegionIndex index = RegionTracker.index(this.level);
-        if (index != null) {
-            index.leaseChunk(chunk.getPos().toLong());
+        long pos = chunk.getPos().toLong();
+        // The autosave comes here for every loaded chunk in every tick. A lease each time would
+        // make all regions look as if the main thread could not do without them.
+        if (index != null && !index.chunkIdle(pos)) {
+            index.leaseChunk(pos);
         }
     }
 }

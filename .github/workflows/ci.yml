@@ -29,7 +29,10 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test
-        run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace
+        run: bash ./gradlew build --no-daemon --stacktrace
+      # Not in one Gradle run with the unit tests: the tests of slow regions depend on timing.
+      - name: NeoForge GameTest
+        run: bash ./gradlew runGameTestServer --no-daemon --stacktrace
       - name: Fabric GameTest
         run: bash ./gradlew :fabric:runFabricGameTest --no-daemon --stacktrace
       - name: Upload failure reports

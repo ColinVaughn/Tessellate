@@ -9,7 +9,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.texboobcat.tessellate.region.DeferredEntityCallbacks;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.RegionTracker;
+import org.texboobcat.tessellate.region.RegionTurn;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.SectionLeases;
 
 // Keeps per-region entity lists in step with the level's own tick list, and keeps every entity
 // lifecycle callback on the main thread.
@@ -77,9 +79,12 @@ public abstract class EntityCallbacksMixin {
         if (index == null) {
             return;
         }
-        if (RegionWorkers.isWorkerThread()
+        if (RegionWorkers.isWorkerThread() || SectionLeases.isEditingForWorker()
             || index.deferredCallbacks().mustQueueBehind(entity)) {
             index.deferredCallbacks().defer(kind, entity);
+            if (kind == DeferredEntityCallbacks.Kind.TICKING_START) {
+                RegionTurn.madeEntity(entity);
+            }
             ci.cancel();
         }
     }

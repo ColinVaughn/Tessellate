@@ -84,6 +84,12 @@ public final class DeferredMainThreadWork {
             false, condition);
     }
 
+    // For an entity or block entity a region made. It has to be in the region's next pass, also while
+    // a block update from the same region waits for another one.
+    public static void deferNew(MainThreadBoundaries.Boundary boundary, Runnable work) {
+        deferWhen(boundary, "new", () -> true, work);
+    }
+
     public static void deferForRegion(String levelKey, int regionId, Runnable work) {
         deferForRegion(MainThreadBoundaries.Boundary.CROSS_REGION_WRITES,
             levelKey, regionId, work);
@@ -110,6 +116,10 @@ public final class DeferredMainThreadWork {
         }
         DEFERRED.increment();
         MainThreadBoundaries.queued(boundary, source);
+    }
+
+    static boolean needsAllRegions() {
+        return GLOBAL_OUTSTANDING.get() > 0;
     }
 
     public static long deferredCount() {

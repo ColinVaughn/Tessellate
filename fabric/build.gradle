@@ -27,6 +27,7 @@ loom {
         fabricGameTest {
             server()
             runDir '../run-fabric-gametest'
+            vmArg testProcessors
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.get()}/fabric-gametest.xml"
         }

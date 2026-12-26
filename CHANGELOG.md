@@ -1,5 +1,94 @@
 # Changelog
 
+## [1.4.0] - 2026-12-26
+
+### Fixes
+- A beacon, or any other block entity that searches for entities, just outside a region no longer
+  crashes the server or forces serial ticking when that region runs past the end of a server tick.
+- Entity searches on the main thread (events, other mods) wait for a running region that can reach
+  the searched area. So does removing an entity there or moving it to another chunk section.
+- Beacons, conduits, daylight detectors, trial spawners and vault displays no longer stop working in
+  a throttled region, or in one that keeps running past the end of the tick.
+- The server no longer hangs with `compatibility.serializeEntityTicks` on when an entity just
+  outside a region ticks while that region is running.
+- Sticky pistons in a throttled region no longer let go of their block.
+- Removed block entities, such as blocks a piston has moved, no longer stay in memory.
+- Players no longer miss a tick when chunks close to them unload.
+- Villagers in a slow or throttled region no longer search for beds and job sites in almost every
+  tick, which slowed the region down further.
+- A tick that a slow region schedules in a chunk of another region keeps its full delay.
+- Fixed serial fallbacks with Sable when villagers, seats, arrows, explosions or dropped items are on
+  or near a moving structure.
+- Fixed entities jumping to wrong positions near Sable structures.
+- Fixed a server crash without an error message with Sable versions before 2.0.
+- Fixed serial fallbacks, crashes and mixed-up items with Create 6.0.10 when its machines, redstone
+  links, stock networks or trains are in several regions.
+- Fixed serial fallbacks when mods create fake players in several regions at once, or while the chunks
+  around the world spawn are not loaded.
+- Fixed serial fallbacks when a block reads or changes blocks in unloaded chunks, such as long Create
+  track curves and chain conveyors at the edge of the loaded area. The chunk is loaded, as in vanilla.
+- Fixed a serial fallback when a region checks the scheduled ticks of another one.
+- Fixed block changes on Sable structures not showing for players, and crops and other random ticks
+  not working there, when C2ME is installed.
+- Fixed mobs and items slipping off moving Sable structures in slow regions.
+- Fixed the server freezing for minutes when a Sable structure with entities on it jumps far within
+  one tick.
+- Fixed a serial fallback when a Sable structure that jumps far takes entities into another region.
+- Fixed a serial fallback when a fast entity, such as TNT from a cannon, flies into unloaded chunks.
+- Fixed entities and falling concrete powder that move far within one tick loading or generating all
+  chunks on their way, which stalled the server.
+- Fixed a serial fallback when the ender dragon ticks before the End island has loaded.
+- Fixed serial fallbacks when a villager, bee or other mob is moved far from its bed, hive, target or
+  path.
+- Fixed serial fallbacks and crashes when villagers in different regions search for beds and job
+  sites at once.
+- Fixed a serial fallback when a block changes while a mob in another region finishes its path.
+- Fixed blocks placed in different regions at once mixing up their place events on NeoForge.
+- Fixed new entities and block entities sometimes missing their first tick in a busy region, which put
+  Create gantries and other moving machines out of step.
+- Scheduled ticks due at the same time no longer run out of order when several regions schedule some
+  at once.
+
+### Changes
+- A slow region with players in it no longer holds up the server. When its time is up it stops
+  between two entities, block entities or blocks and goes on in the next server tick. Its players
+  still tick at 20 TPS.
+- Redstone in a slow region keeps its timing. Scheduled ticks there count the region's own ticks, and
+  `Level.getGameTime()` on a worker is the time at which the region's current tick began.
+- With more slow regions than worker threads, those with players in them go first.
+- `TessellateApi.leaseRegion` can return while a slow region is partway through its tick. No entity
+  or block entity is ever stopped halfway.
+- With `regions.adaptiveThrottling` off, a slow region falls behind on its own. Set
+  `regions.asyncRegionLoops` to false as well to slow the whole server instead.
+- `/tessellate regions` shows the TPS each region really reaches and how many regions are behind.
+- Block entities just outside a region that is still busy skip the tick with it. The region starts
+  its next tick once they have had their turn. A block moved by a piston there keeps moving, but
+  does not push entities meanwhile.
+- Fixed a serial fallback when a cartographer unlocks a map trade, when a dolphin leads a player to
+  treasure, and when a treasure map is generated outside the main thread.
+- Fixed a crash or serial fallback when mobs or blocks in different regions drop loot at once.
+- Fixed serial fallbacks when a player joins, leaves, changes dimension or moves while mobs in other
+  regions look for players or send updates, and in boss fights and raids.
+- Fixed a serial fallback when a pet teleports to an owner whose surroundings have not loaded yet.
+- Fixed players sometimes no longer earning some advancements until they rejoin.
+- Fixed crashes while profiling the server with regions ticking in parallel.
+- Fixed a server crash when a Sable 2.x structure loses its last block while it breaks apart, or
+  right before an autosave.
+- Fixed lost scores, statistics and advancements, and rewards given twice, when a player earns them
+  in two regions at once.
+- Fixed a possible server hang when ropes or joints of Sable structures are added in several regions.
+- Redstone and other block changes that make no difference to physics cost much less with Sable.
+- A Sable structure and the area around it tick as one region.
+- With `regions.sectionShift` at 0 or 1, `regions.mergeRadius` is at least 7 or 4, so that regions
+  stay further apart than a conduit reaches.
+- A slow region starts its next tick as soon as it can, not only at the start of a server tick. One
+  that needed slightly over 50 ms used to run at 10 TPS.
+- Adaptive throttling slows a region only as far as needed, not in steps of 1/2, 1/4 and 1/8.
+- `/tessellate regions` and the overlay show a throttled region's rate as a percentage.
+- Villagers and other mobs in different regions no longer wait for each other when they search for
+  beds and job sites.
+- Block and entity lookups in regions cost less.
+
 ## [1.3.2]
 
 ### Fixes
@@ -17,7 +106,7 @@
 ### Added
 - Built-in Sable support: Sable no longer forces serial ticking, and no longer crashes the server
   when sub-levels change blocks on several region threads at once (#31). Covers Sable 1.0.4 to
-  2.0.6 on Fabric and NeoForge, except one neighbour-read patch on Fabric 2.0.0 and 2.0.1.
+  2.0.7 on Fabric and NeoForge, except one neighbour-read patch on Fabric 2.0.0 and 2.0.1.
   With a newer Sable, or with one of its block-change or physics-body patches disabled, regions
   tick serially.
 - `/tessellate compat` lists the patches applied to other mods and their status.

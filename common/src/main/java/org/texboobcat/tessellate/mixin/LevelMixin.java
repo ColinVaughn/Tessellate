@@ -1,5 +1,10 @@
 package org.texboobcat.tessellate.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -30,16 +35,17 @@ import org.texboobcat.tessellate.region.CompatibilityTicks;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.PhaseStats;
-import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionTracker;
+import org.texboobcat.tessellate.region.RegionTurn;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.ThreadLocalRandomSource;
 import org.texboobcat.tessellate.region.ThreadLocalBlockRandom;
+import org.texboobcat.tessellate.region.WorkCursor;
 
-import javax.annotation.Nullable;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 // Routes the block-entity phase of the level tick through regions.
 //
@@ -87,6 +93,9 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     @Unique
     private int tessellate$regionalBlockEntityPasses;
 
+    @Unique
+    private final AtomicLong tessellate$subTickCount = new AtomicLong();
+
     @Shadow
     protected abstract void tickBlockEntities();
 
@@ -119,12 +128,33 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             z + (bits >> 8 & 15)));
     }
 
+    // The chunk can stop being loaded in the middle of a tick that waits for the main thread, and is
+    // unloaded once the tick is over. What the tick changes in it has to be saved then.
+    @WrapOperation(method = "blockEntityChanged", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/level/Level;hasChunkAt(Lnet/minecraft/core/BlockPos;)Z"))
+    private boolean tessellate$markChunkThatIsLeaving(Level level, BlockPos pos,
+                                                      Operation<Boolean> original) {
+        boolean loaded = original.call(level, pos);
+        if (!loaded && RegionWorkers.isWorkerThread() && level instanceof ServerLevel serverLevel) {
+            ((LevelRegionIndex.RegionalChunkAccess) serverLevel.getChunkSource())
+                .tessellate$markUnsaved(pos.getX() >> 4, pos.getZ() >> 4);
+        }
+        return loaded;
+    }
+
     // Vanilla's profiler is stack-based and cannot be shared by region workers.
     @Inject(method = "getProfiler", at = @At("HEAD"), cancellable = true)
     private void tessellate$workerProfiler(CallbackInfoReturnable<ProfilerFiller> cir) {
         if (RegionWorkers.isWorkerThread()) {
             cir.setReturnValue(InactiveProfiler.INSTANCE);
         }
+    }
+
+    // Mobs keep this one for their goals.
+    @ModifyReturnValue(method = "getProfilerSupplier", at = @At("RETURN"))
+    private Supplier<ProfilerFiller> tessellate$workerProfilerSupplier(
+        Supplier<ProfilerFiller> profiler) {
+        return () -> RegionWorkers.isWorkerThread() ? InactiveProfiler.INSTANCE : profiler.get();
     }
 
     // NeoForge calls onNeighborChange on each neighbour directly instead of going through the
@@ -190,13 +220,7 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             return;
         }
         if (!RegionWorkers.isWorkerThread()) {
-            if (Config.asyncRegionLoops) {
-                LevelRegionIndex index = RegionTracker.index(level);
-                if (index != null) {
-                    index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(
-                        pos.getX() >> 4, pos.getZ() >> 4));
-                }
-            }
+            tessellate$leasePos(pos);
             return;
         }
         if (level.isOutsideBuildHeight(pos)) {
@@ -218,40 +242,48 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     private void tessellate$leaseMainThreadBlockWrite(BlockPos pos, BlockState state, int flags,
                                                     int recursionLeft,
                                                     CallbackInfoReturnable<Boolean> cir) {
-        if (!Config.asyncRegionLoops || RegionWorkers.isWorkerThread()
-            || !((Object) this instanceof ServerLevel level)) {
-            return;
-        }
-        LevelRegionIndex index = RegionTracker.index(level);
-        if (index != null) {
-            index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(
-                pos.getX() >> 4, pos.getZ() >> 4));
-        }
+        tessellate$leasePos(pos);
     }
 
     @Inject(method = "addBlockEntityTicker", at = @At("HEAD"), cancellable = true)
     private void tessellate$deferNewTicker(TickingBlockEntity ticker, CallbackInfo ci) {
+        RegionTurn.madeBlockEntity();
         if (!RegionWorkers.isWorkerThread()) {
             tessellate$leaseTicker(ticker);
             return;
         }
         Level self = (Level) (Object) this;
-        DeferredMainThreadWork.defer(
+        DeferredMainThreadWork.deferNew(
             MainThreadBoundaries.Boundary.BLOCK_ENTITY_REGISTRATION,
-            () -> self.addBlockEntityTicker(ticker));
+            () -> {
+                // One that is gone already says it is at 0, 0, 0.
+                if (!ticker.isRemoved()) {
+                    self.addBlockEntityTicker(ticker);
+                }
+            });
         ci.cancel();
+    }
+
+    // Scheduled ticks that are due together run in the order of this number. Vanilla counts in a
+    // plain field, where one region can take the count back that another has reached.
+    @WrapMethod(method = "nextSubTickCount")
+    private long tessellate$countSubTick(Operation<Long> original) {
+        return this.tessellate$subTickCount.getAndIncrement();
     }
 
     @Unique
     private void tessellate$leaseTicker(TickingBlockEntity ticker) {
-        if (Config.asyncRegionLoops && ticker.getPos() != null) {
+        if (ticker.getPos() != null) {
             tessellate$leasePos(ticker.getPos());
         }
     }
 
+    // Only the main thread can lease a region. Vanilla has nothing for other threads to find or
+    // change here.
     @Override
     public void tessellate$leasePos(BlockPos pos) {
-        if ((Object) this instanceof ServerLevel level) {
+        if (Config.asyncRegionLoops && (Object) this instanceof ServerLevel level
+            && level.getServer().isSameThread()) {
             LevelRegionIndex index = RegionTracker.index(level);
             if (index != null) {
                 index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(
@@ -266,49 +298,61 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     }
 
     @Override
-    public Map<Integer, List<TickingBlockEntity>> tessellate$prepareRegionalBlockEntities(
+    public Int2ObjectMap<List<TickingBlockEntity>> tessellate$prepareRegionalBlockEntities(
         LevelRegionIndex index) {
         this.tessellate$regionalBlockEntityPasses++;
         this.tickingBlockEntities = true;
-        PlatformHooks.drainFreshBlockEntities((Level) (Object) this, blockEntity -> {
-            if (!blockEntity.isRemoved() && blockEntity.hasLevel()) {
-                if (Config.asyncRegionLoops) {
-                    tessellate$leasePos(blockEntity.getBlockPos());
-                }
-                PlatformHooks.onBlockEntityLoad(blockEntity);
-            }
-        });
+        tessellate$loadFreshBlockEntities();
         if (!this.pendingBlockEntityTickers.isEmpty()) {
             this.blockEntityTickers.addAll(this.pendingBlockEntityTickers);
             this.pendingBlockEntityTickers.clear();
         }
-        return index.snapshotBlockEntityTickers(this.blockEntityTickers);
+        return index.blockEntities().snapshot(this.blockEntityTickers);
+    }
+
+    // New ones have waited in the pending list since the snapshot.
+    @Override
+    public void tessellate$addNewBlockEntities(LevelRegionIndex index,
+                                               Int2ObjectMap<List<TickingBlockEntity>> tickers) {
+        tessellate$loadFreshBlockEntities();
+        if (this.pendingBlockEntityTickers.isEmpty()) {
+            return;
+        }
+        List<TickingBlockEntity> added = List.copyOf(this.pendingBlockEntityTickers);
+        this.pendingBlockEntityTickers.clear();
+        this.blockEntityTickers.addAll(added);
+        index.blockEntities().add(added, tickers);
+    }
+
+    @Unique
+    private void tessellate$loadFreshBlockEntities() {
+        PlatformHooks.drainFreshBlockEntities((Level) (Object) this, blockEntity -> {
+            if (!blockEntity.isRemoved() && blockEntity.hasLevel()) {
+                tessellate$leasePos(blockEntity.getBlockPos());
+                PlatformHooks.onBlockEntityLoad(blockEntity);
+            }
+        });
     }
 
     @Override
-    public void tessellate$tickRegionalBlockEntities(@Nullable Region region,
-                                                   List<TickingBlockEntity> tickers) {
+    public boolean tessellate$tickRegionalBlockEntities(WorkCursor<TickingBlockEntity> tickers) {
         Level self = (Level) (Object) this;
-        long start = System.nanoTime();
         long phaseStart = PhaseStats.begin(PhaseStats.Phase.BLOCK_ENTITIES);
         try {
             boolean runsNormally = self.tickRateManager().runsNormally();
-            for (TickingBlockEntity ticker : tickers) {
+            return tickers.advance(ticker -> {
                 BlockPos pos = ticker.getPos();
                 boolean eligible = !ticker.isRemoved() && runsNormally && pos != null
                     && self.shouldTickBlocksAt(pos);
                 if (eligible) {
                     tessellate$tickBlockEntity(self, ticker, pos);
                 }
-            }
+            });
         } catch (Throwable failure) {
             PhaseStats.failed(PhaseStats.Phase.BLOCK_ENTITIES);
             throw failure;
         } finally {
             PhaseStats.end(PhaseStats.Phase.BLOCK_ENTITIES, phaseStart);
-            if (region != null) {
-                region.recordBlockEntityTick(System.nanoTime() - start);
-            }
         }
     }
 
@@ -322,7 +366,7 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         }
         BlockEntity blockEntity = level.getBlockEntity(pos);
         return blockEntity != null && CompatibilityTicks.deferBlockEntity(
-            blockEntity.getType(), () -> tessellate$tickBlockEntity(level, ticker, pos));
+            blockEntity, () -> tessellate$tickBlockEntity(level, ticker, pos));
     }
 
     @Unique
@@ -354,7 +398,11 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             return;
         }
         this.tessellate$regionalBlockEntityPasses = 0;
-        this.blockEntityTickers.removeIf(TickingBlockEntity::isRemoved);
+        LevelRegionIndex index = RegionTracker.index((ServerLevel) (Object) this);
+        // Null once the level is unloaded.
+        if (index != null) {
+            index.blockEntities().dropRemoved(this.blockEntityTickers);
+        }
         this.tickingBlockEntities = false;
     }
 
@@ -391,7 +439,7 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             && (Object) this instanceof ServerLevel serverLevel) {
             LevelRegionIndex index = RegionTracker.index(serverLevel);
             if (index != null) {
-                return index.orderBlockEntityTickers(tickers);
+                return index.blockEntities().order(tickers);
             }
         }
         return tickers.iterator();

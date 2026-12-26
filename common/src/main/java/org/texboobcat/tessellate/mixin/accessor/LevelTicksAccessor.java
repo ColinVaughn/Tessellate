@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.util.List;
 import java.util.Queue;
+import java.util.Set;
 
 @Mixin(LevelTicks.class)
 public interface LevelTicksAccessor<T> {
@@ -18,6 +19,9 @@ public interface LevelTicksAccessor<T> {
 
     @Accessor("toRunThisTick")
     Queue<ScheduledTick<T>> tessellate$toRunThisTick();
+
+    @Accessor("toRunThisTickSet")
+    Set<ScheduledTick<?>> tessellate$toRunThisTickSet();
 
     @Accessor("alreadyRunThisTick")
     List<ScheduledTick<T>> tessellate$alreadyRunThisTick();

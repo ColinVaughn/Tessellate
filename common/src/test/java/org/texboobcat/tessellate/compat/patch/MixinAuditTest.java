@@ -195,6 +195,25 @@ class MixinAuditTest {
             "@Shadow CACHE Ljava/util/Map;: no such field in net/minecraft/Vanilla");
     }
 
+    @Test
+    void aMethodTheModAddsToAMinecraftClassMustBeAddedFirst() {
+        ClassNode mixin = mixin(VANILLA, true);
+        MethodNode handler = method(mixin, 0, "tessellate$scratch", "(" + RETURNABLE + ")V");
+        injector(handler, INJECT, "mod$scratch", "RETURN", null);
+        handler.visitInsn(Opcodes.RETURN);
+        Map<String, byte[]> release = Map.of("mod/VanillaMixin", modMixin(null));
+
+        assertEquals(List.of(), MixinAudit.problems(mixin, mixin,
+            new MixinAudit.Release(release, Map.of()), this::vanilla, (sub, sup) -> false));
+        assertReports(MixinAudit.problems(mixin, mixin,
+                new MixinAudit.Release(release, Map.of("mod/VanillaMixin", 2500)), this::vanilla,
+                (sub, sup) -> false),
+            "@Inject tessellate$scratch: mod/VanillaMixin adds it at priority 2500");
+        assertReports(MixinAudit.problems(mixin, mixin, new MixinAudit.Release(Map.of(), Map.of()),
+                this::vanilla, (sub, sup) -> false),
+            "@Inject tessellate$scratch: no method [mod$scratch] in net/minecraft/Vanilla");
+    }
+
     private static List<String> problems(ClassNode mixin, Map<String, byte[]> classes) {
         return MixinAudit.problems(mixin, mixin, new MixinAudit.Release(classes, Map.of()),
             name -> null, (sub, sup) -> false);
@@ -361,7 +380,7 @@ class MixinAuditTest {
         }));
     }
 
-    // The mod's own mixin on the Minecraft class, which adds the field the shadow names.
+    // The mod's own mixin on the Minecraft class, which adds a field and a method.
     private static byte[] modMixin(Integer priority) {
         return write("mod/VanillaMixin", node -> {
             AnnotationVisitor annotation = node.visitAnnotation(MixinAudit.MIXIN, false);
@@ -374,6 +393,10 @@ class MixinAuditTest {
             annotation.visitEnd();
             node.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "CACHE",
                 MAP, null, null).visitEnd();
+            MethodNode scratch = (MethodNode) node.visitMethod(Opcodes.ACC_PUBLIC, "mod$scratch",
+                "()Ljava/lang/Object;", null, null);
+            scratch.visitInsn(Opcodes.ACONST_NULL);
+            scratch.visitInsn(Opcodes.ARETURN);
         });
     }
 

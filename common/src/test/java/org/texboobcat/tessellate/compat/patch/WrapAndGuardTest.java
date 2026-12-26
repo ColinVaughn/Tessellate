@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -151,10 +152,95 @@ class WrapAndGuardTest {
         assertEquals(List.of("countDown:false"), probes());
     }
 
+    @ParameterizedTest(name = "expanded frames: {0}")
+    @ValueSource(booleans = {false, true})
+    void aSkippedCallReturnsTheArgumentTheHookFilled(boolean expanded) throws Throwable {
+        ClassNode node = stepper(expanded);
+        PatchTestKit.assertApplied(patch(PatchOp.guard(MethodQuery.named("fill"),
+            sym("guardFill"), Expect.exactly(1))).apply(node));
+        Class<?> type = load(node);
+        Object stepper = PatchTestKit.construct(type);
+        StringBuilder into = new StringBuilder();
+
+        assertSame(into, PatchTestKit.invoke(type, "fill", stepper, 7L, into));
+        assertEquals("7", into.toString());
+        assertEquals(List.of(), probes(), "skipped");
+
+        assertSame(into, PatchTestKit.invoke(type, "fill", stepper, -1L, into));
+        assertEquals("7", into.toString());
+        assertEquals(1, probes().size(), "made");
+    }
+
+    @ParameterizedTest(name = "expanded frames: {0}")
+    @ValueSource(booleans = {false, true})
+    void aHookOnReturnIsNotCalledWhenTheMethodThrows(boolean expanded) throws Throwable {
+        ClassNode node = stepper(expanded);
+        PatchTestKit.assertApplied(patch(PatchOp.callOnReturn(MethodQuery.named("step"),
+            sym("after"), Expect.exactly(1))).apply(node));
+        Class<?> type = load(node);
+        Object stepper = PatchTestKit.construct(type);
+
+        PatchTestKit.invoke(type, "step", stepper, 3, 5L, "x");
+        assertEquals(List.of("after:false"), Hooks.CALLS);
+        assertThrows(IllegalStateException.class,
+            () -> PatchTestKit.invoke(type, "step", stepper, -1, 0L, null));
+        assertEquals(List.of("after:false"), Hooks.CALLS);
+    }
+
+    @ParameterizedTest(name = "expanded frames: {0}")
+    @ValueSource(booleans = {false, true})
+    void aHookOnEntryIsCalledOnceEvenIfTheMethodStartsWithALoop(boolean expanded)
+            throws Throwable {
+        ClassNode node = stepper(expanded);
+        PatchTestKit.assertApplied(patch(PatchOp.callOnEntry(MethodQuery.named("countDown"),
+            sym("before"), Expect.exactly(1))).apply(node));
+        Class<?> type = load(node);
+
+        PatchTestKit.invoke(type, "countDown", PatchTestKit.construct(type), 3);
+
+        assertEquals(List.of("before:false"), Hooks.CALLS);
+        assertEquals(List.of("countDown:false"), probes());
+    }
+
+    @Test
+    void callHookRefusesWhatItCannotCallFrom() {
+        assertRefused(PatchOp.callOnEntry(MethodQuery.named("put"), sym("before"),
+            Expect.exactly(1)), "is static");
+        assertRefused(PatchOp.callOnReturn(MethodQuery.named("twice"), sym("after"),
+            Expect.exactly(1)), "does not return void");
+        assertRefused(PatchOp.callOnEntry(MethodQuery.named("step"), sym("guard"),
+            Expect.exactly(1)), "take only the receiver");
+    }
+
+    @ParameterizedTest(name = "expanded frames: {0}")
+    @ValueSource(booleans = {false, true})
+    void aHookAnswersInPlaceOfAMethod(boolean expanded) throws Throwable {
+        ClassNode node = stepper(expanded);
+        PatchTestKit.assertApplied(patch(PatchOp.answer(MethodQuery.named("fill"),
+            sym("answerFill"), Expect.exactly(1))).apply(node));
+        Class<?> type = load(node);
+        Object stepper = PatchTestKit.construct(type);
+        StringBuilder own = new StringBuilder();
+
+        assertSame(own, PatchTestKit.invoke(type, "fill", stepper, 7L, own));
+        assertEquals(1, probes().size(), "the method ran");
+        assertEquals("other", String.valueOf(
+            PatchTestKit.invoke(type, "fill", stepper, -1L, own)));
+        assertNull(PatchTestKit.invoke(type, "fill", stepper, 0L, own));
+    }
+
+    @Test
+    void answerRefusesWhatItCannotAnswerFor() {
+        assertRefused(PatchOp.answer(MethodQuery.named("add"), sym("answerFill"),
+            Expect.exactly(1)), "does not return an object");
+        assertRefused(PatchOp.answer(MethodQuery.named("fill"), sym("guardFill"),
+            Expect.exactly(1)), "must be static and return Object[]");
+    }
+
     @Test
     void guardRefusesWhatItCannotGuard() {
         assertRefused(PatchOp.guard(MethodQuery.named("twice"), sym("guardTwice"),
-            Expect.exactly(1)), "does not return void");
+            Expect.exactly(1)), "does not return void or its last argument's type");
         assertRefused(PatchOp.guard(MethodQuery.named("add"), sym("guardString"),
             Expect.exactly(1)), "only Object may stand in");
         assertRefused(PatchOp.guard(MethodQuery.named("add"), sym("before"), Expect.exactly(1)),
@@ -239,6 +325,9 @@ class WrapAndGuardTest {
         PatchTestKit.method(node, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "put",
                 "(JLjava/lang/Object;D)V")
             .probe("put").ret();
+        PatchTestKit.method(node, Opcodes.ACC_PUBLIC, "fill",
+                "(JLjava/lang/StringBuilder;)Ljava/lang/StringBuilder;")
+            .probe("fill").aload(3).returnTop();
         LabelNode loop = new LabelNode();
         LabelNode done = new LabelNode();
         PatchTestKit.method(node, Opcodes.ACC_PUBLIC, "countDown", "(I)V")
@@ -288,6 +377,18 @@ class WrapAndGuardTest {
             return n > 10;
         }
 
+        public static boolean guardFill(Object self, long a, StringBuilder into) {
+            if (a < 0) {
+                return false;
+            }
+            into.append(a);
+            return true;
+        }
+
+        public static Object[] answerFill(Object self, long a, StringBuilder into) {
+            return a > 0 ? null : new Object[] {a < 0 ? new StringBuilder("other") : null};
+        }
+
         public static boolean guardTwice(Object self, long a) {
             return false;
         }
@@ -317,6 +418,14 @@ class WrapAndGuardTest {
 
         static boolean guardCount(Object self, int n) {
             return Hooks.guardCount(self, n);
+        }
+
+        static boolean guardFill(Object self, long a, StringBuilder into) {
+            return Hooks.guardFill(self, a, into);
+        }
+
+        static Object[] answerFill(Object self, long a, StringBuilder into) {
+            return Hooks.answerFill(self, a, into);
         }
 
         static boolean guardTwice(Object self, long a) {

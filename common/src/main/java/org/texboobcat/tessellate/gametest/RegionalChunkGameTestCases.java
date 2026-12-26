@@ -22,6 +22,8 @@ import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
+import net.minecraft.world.level.block.entity.TickingBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -39,6 +41,7 @@ import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.Region;
+import org.texboobcat.tessellate.region.RegionSectionPos;
 import org.texboobcat.tessellate.region.RegionTickState;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.RegionalLevelTicks;
@@ -52,6 +55,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiFunction;
 
 // Checks the vanilla systems moved into the regional chunk task.
@@ -105,11 +109,12 @@ public final class RegionalChunkGameTestCases {
             "main-thread barrier did not replay the worker teleport");
         helper.assertTrue(level.getEntity(spawned.getUUID()) == spawned,
             "main-thread barrier did not replay the worker entity insertion");
-        helper.assertTrue(after.queued() == before.queued() + 1
-                && after.replayed() == before.replayed() + 1
+        // A mob elsewhere may have teleported too.
+        long queued = after.queued() - before.queued();
+        helper.assertTrue(queued >= 1 && after.replayed() - before.replayed() == queued
                 && after.pending() == before.pending() && after.balanced(),
             "teleport boundary did not balance exactly: " + after);
-        helper.assertTrue(source.equals(after.lastSource()),
+        helper.assertTrue(queued > 1 || source.equals(after.lastSource()),
             "teleport boundary lost its source region: " + after.lastSource());
 
         int remoteChunkX = (start.getX() >> 4) + 512;
@@ -344,7 +349,7 @@ public final class RegionalChunkGameTestCases {
         LevelRegionIndex index = RegionTracker.index(level);
         BlockPos regionPos = helper.absolutePos(new BlockPos(1, 2, 1));
         BlockPos mainPos = regionPos.east();
-        BlockPos beaconPos = regionPos.south();
+        BlockPos standPos = regionPos.south();
         helper.assertTrue(index != null, "test level has no region index");
         index.leaseChunk(net.minecraft.world.level.ChunkPos.asLong(regionPos));
         Region region = index.regionForChunk(new net.minecraft.world.level.ChunkPos(regionPos));
@@ -409,20 +414,23 @@ public final class RegionalChunkGameTestCases {
 
                 blockEntityBefore[0] = MainThreadBoundaries.snapshot(
                     MainThreadBoundaries.Boundary.MOD_COMPATIBILITY);
-                TessellateApi.registerMainThreadBlockEntity(BlockEntityType.BEACON);
-                level.setBlockAndUpdate(beaconPos, Blocks.BEACON.defaultBlockState());
+                // For good, so not beacons: there is one under each test, and all regions would
+                // have to wait for them in every tick from then on.
+                TessellateApi.registerMainThreadBlockEntity(BlockEntityType.BREWING_STAND);
+                level.setBlockAndUpdate(standPos, Blocks.BREWING_STAND.defaultBlockState());
             })
-            .thenExecuteAfter(10, () -> {
+            .thenWaitUntil(() -> {
                 MainThreadBoundaries.Snapshot current = MainThreadBoundaries.snapshot(
                     MainThreadBoundaries.Boundary.MOD_COMPATIBILITY);
                 helper.assertTrue(current.queued() > blockEntityBefore[0].queued()
                         && current.replayed() > blockEntityBefore[0].replayed(),
-                    "registered beacon ticker did not cross the compatibility boundary");
+                    "registered block entity did not cross the compatibility boundary");
             })
             .thenExecute(() -> {
-                level.removeBlock(beaconPos, false);
-                TessellateApi.registerMainThreadEntity(EntityType.MARKER);
-                Entity probe = new Entity(EntityType.MARKER, level) {
+                level.removeBlock(standPos, false);
+                // For good as well, so a type that no other test uses.
+                TessellateApi.registerMainThreadEntity(EntityType.INTERACTION);
+                Entity probe = new Entity(EntityType.INTERACTION, level) {
                     @Override
                     protected void defineSynchedData(SynchedEntityData.Builder builder) {
                     }
@@ -447,8 +455,9 @@ public final class RegionalChunkGameTestCases {
                 helper.assertTrue(level.addFreshEntity(probe),
                     "could not add compatibility API entity probe");
             })
-            .thenExecuteAfter(10, () -> helper.assertTrue(
-                entityExecuted.get() && entityMainThread.get(),
+            .thenWaitUntil(() -> helper.assertTrue(entityExecuted.get(),
+                "registered entity did not tick"))
+            .thenExecute(() -> helper.assertTrue(entityMainThread.get(),
                 "registered entity did not tick on the server thread"))
             .thenSucceed();
     }
@@ -522,9 +531,11 @@ public final class RegionalChunkGameTestCases {
                 helper.assertTrue(!monsters.isEmpty(),
                     "regional natural spawning produced no hostile mob in region "
                         + currentLocation);
-                helper.assertTrue(monsters.size() <= 70,
+                // The skeleton on a spider spawns on top of the cap, as in vanilla.
+                long capped = monsters.stream().filter(mob -> !mob.isPassenger()).count();
+                helper.assertTrue(capped <= 70,
                     "regional hostile mob cap exceeded vanilla's one-player limit in region "
-                        + currentLocation + ": " + monsters.size());
+                        + currentLocation + ": " + capped);
                 if (topologyStage[0] == 0) {
                     monsters.forEach(Monster::discard);
                 }
@@ -820,6 +831,454 @@ public final class RegionalChunkGameTestCases {
         helper.succeed();
     }
 
+    // Main-thread entity work waits for a running region that can reach the same sections, and for
+    // no other.
+    public static void entityWorkWaitsForRegionsInReach(GameTestHelper helper) {
+        BlockPos pos = helper.absolutePos(BlockPos.ZERO);
+        whenRegionOwns(helper, pos, () -> entityWorkWaitsForRegionsInReachBody(helper, pos));
+    }
+
+    private static void entityWorkWaitsForRegionsInReachBody(GameTestHelper helper, BlockPos pos) {
+        ServerLevel level = helper.getLevel();
+        LevelRegionIndex index = RegionTracker.index(level);
+        helper.assertTrue(index != null && Config.asyncRegionLoops, "async region loops are off");
+        index.awaitAllRegions();
+        Region region = index.regionForChunk(new ChunkPos(pos));
+        helper.assertTrue(region != null, "test chunk has no region owner");
+        RegionTickState state = index.stateFor(region);
+        int shift = index.regionizer().sectionShift();
+        int reach = Math.ceilDiv(98, 16 << shift);
+        long edge = eastEdge(region);
+        helper.assertTrue(index.regionizer().regionForSection(east(edge, 1)) == null,
+            "the cell beside the region has an owner");
+
+        AABB owned = cellCentre(edge, shift, pos.getY());
+        AABB beside = cellCentre(east(edge, 1), shift, pos.getY());
+        AABB atReach = cellCentre(east(edge, reach), shift, pos.getY());
+        AABB beyond = cellCentre(east(edge, reach + 1), shift, pos.getY());
+        // NeoForge loads the chunk an entity moves in, and that may wait for a region nearby.
+        for (AABB cell : List.of(beside, atReach, beyond)) {
+            level.getChunkAt(BlockPos.containing(cell.getCenter()));
+        }
+
+        helper.assertTrue(waitsFor(state, () -> level.getEntities(null, owned)),
+            "an entity search read a section its region was still ticking");
+        helper.assertTrue(waitsFor(state, () -> level.getEntities(null, beside)),
+            "an entity search in a buffer cell did not wait for the region beside it");
+        helper.assertTrue(waitsFor(state, () -> level.getEntities(null, atReach)),
+            "an entity search did not wait for a region whose conduit reaches the same section");
+        helper.assertTrue(waitsFor(state, () -> level.getEntities(null,
+                new AABB(-2.0E7, 0.0, -2.0E7, 2.0E7, 1.0, 2.0E7))),
+            "a search across the whole world did not wait for a running region");
+        helper.assertTrue(runsBeside(state, () -> level.getEntities(null, beyond)),
+            "a search out of the region's reach waited for it");
+
+        helper.assertTrue(waitsFor(state, () -> repeatChunkStatus(level, beside)),
+            "a chunk beside the region changed its status without waiting for it");
+        if (reach > 1) {
+            helper.assertTrue(runsBeside(state, () -> repeatChunkStatus(level, atReach)),
+                "a chunk the region's worker never writes to waited for it to change its status");
+        }
+
+        // One marker stays behind in each cell: emptying a section waits for the region too, but
+        // only after the move or removal.
+        Entity mover = markerAt(helper, atReach);
+        List<Entity> others = List.of(markerAt(helper, atReach), markerAt(helper, beside),
+            markerAt(helper, beyond));
+        helper.assertTrue(runsBeside(state, () -> mover.setPos(atReach.getCenter().add(0.25, 0, 0))),
+            "a move within a section outside every region waited for one");
+        helper.assertTrue(waitsFor(state, () -> mover.setPos(beyond.getCenter())),
+            "an entity left a section in the region's reach without waiting for it");
+        helper.assertTrue(waitsFor(state, () -> mover.setPos(beside.getCenter())),
+            "an entity entered a section in the region's reach without waiting for it");
+        mover.setPos(atReach.getCenter());
+        helper.assertTrue(waitsFor(state, mover::discard),
+            "an entity in the region's reach was removed without waiting for it");
+        others.forEach(Entity::discard);
+        helper.succeed();
+    }
+
+    // Sets the status the chunk already has.
+    private static void repeatChunkStatus(ServerLevel level, AABB box) {
+        ChunkPos chunk = new ChunkPos(BlockPos.containing(box.getCenter()));
+        var manager = ((org.texboobcat.tessellate.mixin.accessor.ServerLevelEntityManagerAccessor)
+            level).tessellate$getEntityManager();
+        manager.updateChunkStatus(chunk, ((org.texboobcat.tessellate.mixin.accessor
+            .PersistentEntitySectionManagerAccessor) manager).tessellate$getChunkVisibility()
+            .get(chunk.toLong()));
+    }
+
+    private static Entity markerAt(GameTestHelper helper, AABB box) {
+        Entity marker = new net.minecraft.world.entity.Marker(EntityType.MARKER, helper.getLevel());
+        marker.setPos(box.getCenter());
+        helper.assertTrue(helper.getLevel().addFreshEntity(marker), "could not add a marker");
+        return marker;
+    }
+
+    // A region that finishes after the unowned block entities beside it were skipped, but before
+    // regions are started, must not start until they had their turn.
+    public static void regionWaitsForUnownedBlockEntities(GameTestHelper helper) {
+        withBorderChunk(helper, (index, owned, borderPos) -> {
+            ServerLevel level = helper.getLevel();
+            index.awaitAllRegions();
+            RegionTickState state = index.stateFor(index.regionForChunk(owned));
+            List<String> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+            AtomicReference<CountDownLatch> finish = new AtomicReference<>(new CountDownLatch(1));
+            AtomicBoolean finishedLate = new AtomicBoolean();
+            AtomicBoolean done = new AtomicBoolean();
+            level.addBlockEntityTicker(new TestTicker(borderPos, done, () -> order.add("border")));
+            level.addBlockEntityTicker(new TestTicker(owned.getMiddleBlockPosition(borderPos.getY()),
+                done, () -> order.add("region")));
+            level.addBlockEntityTicker(new AfterCheck(index, done, () -> {
+                if (!finishedLate.get() && state.isInFlight()) {
+                    finish.get().countDown();
+                    state.awaitIdle();
+                    // Only now: the region may have been in a tick of its own.
+                    order.clear();
+                    finishedLate.set(true);
+                }
+            }));
+            helper.onEachTick(() -> {
+                if (!finishedLate.get()) {
+                    // Again if something else made the main thread wait for the region.
+                    holdUntilTold(state, finish);
+                } else if (!done.get() && order.containsAll(List.of("region", "border"))) {
+                    done.set(true);
+                    level.setChunkForced(owned.x, owned.z, false);
+                    helper.assertTrue("border".equals(order.get(0)),
+                        "the region started again before the block entity beside it ticked: " + order);
+                    helper.succeed();
+                }
+            });
+        });
+    }
+
+    // Its scheduled ticks go on beside a running region, so a piston's moving block has to as well:
+    // a piston that retracts before the block has settled leaves it behind.
+    public static void movingPistonKeepsItsTimingBesideARunningRegion(GameTestHelper helper) {
+        withBorderChunk(helper, (index, owned, borderPos) -> {
+            ServerLevel level = helper.getLevel();
+            RegionTickState state = index.stateFor(index.regionForChunk(owned));
+            Entity bystander = markerAt(helper, new AABB(borderPos));
+            AtomicReference<CountDownLatch> finish = new AtomicReference<>();
+            // Whether the region ran out of time instead of being told to finish.
+            AtomicBoolean waited = new AtomicBoolean();
+            AtomicInteger attempts = new AtomicInteger();
+            AtomicInteger ticks = new AtomicInteger();
+            AtomicBoolean done = new AtomicBoolean();
+            helper.onEachTick(() -> {
+                if (done.get()) {
+                    return;
+                }
+                if (finish.get() == null) {
+                    state.awaitIdle();
+                    CountDownLatch next = new CountDownLatch(1);
+                    waited.set(false);
+                    hold(state, () -> waited.set(!next.await(1L, TimeUnit.SECONDS)));
+                    finish.set(next);
+                    ticks.set(0);
+                    startMoving(level, borderPos);
+                    return;
+                }
+                boolean settled = level.getBlockState(borderPos).is(Blocks.STONE);
+                if (!settled && ticks.incrementAndGet() < 4) {
+                    return;
+                }
+                finish.get().countDown();
+                finish.set(null);
+                level.setBlock(borderPos, Blocks.AIR.defaultBlockState(), 2);
+                // A chunk that changes its status waits for the region too, but not every time.
+                if (waited.get() && attempts.incrementAndGet() < 20) {
+                    return;
+                }
+                done.set(true);
+                bystander.discard();
+                level.setChunkForced(owned.x, owned.z, false);
+                helper.assertTrue(!waited.get(), "the main thread waited for the region");
+                helper.assertTrue(settled, "the block was still moving after four ticks");
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void startMoving(ServerLevel level, BlockPos pos) {
+        BlockState moving = Blocks.MOVING_PISTON.defaultBlockState();
+        level.setBlock(pos, moving, 2 | 16);
+        level.setBlockEntity(net.minecraft.world.level.block.piston.MovingPistonBlock
+            .newMovingBlockEntity(pos, moving, Blocks.STONE.defaultBlockState(), Direction.UP, true,
+                false));
+    }
+
+    private interface BorderTest {
+        void run(LevelRegionIndex index, ChunkPos owned, BlockPos borderPos);
+    }
+
+    // The level's own tick, not only the parts it is made of: a block entity just outside a region
+    // never ticks while that region runs, and goes on once it is done.
+    public static void unownedBlockEntityPausesBesideARunningRegion(GameTestHelper helper) {
+        withBorderChunk(helper, (index, owned, borderPos) -> {
+            ServerLevel level = helper.getLevel();
+            index.awaitAllRegions();
+            RegionTickState state = index.stateFor(index.regionForChunk(owned));
+            BorderTicker border = new BorderTicker(borderPos, state);
+            level.addBlockEntityTicker(border);
+            helper.onEachTick(() -> {
+                if (!border.removed && border.pausedAndWentOn()) {
+                    border.removed = true;
+                    level.setChunkForced(owned.x, owned.z, false);
+                    helper.assertTrue(border.ticksBesideRunning == 0, "it ticked "
+                        + border.ticksBesideRunning + " times while the region beside it ran");
+                    helper.succeed();
+                }
+            });
+        });
+    }
+
+    // Forces the last chunk of its cell, so that the block-ticking chunk east of it is unowned. Far
+    // from the test's own area: those of other tests may lie in the next cell and own it.
+    private static void withBorderChunk(GameTestHelper helper, BorderTest test) {
+        ServerLevel level = helper.getLevel();
+        LevelRegionIndex index = RegionTracker.index(level);
+        int shift = index.regionizer().sectionShift();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        ChunkPos start = new ChunkPos(origin);
+        ChunkPos owned = new ChunkPos((start.x + 64) | ((1 << shift) - 1), start.z);
+        level.setChunkForced(owned.x, owned.z, true);
+        BlockPos borderPos = owned.getMiddleBlockPosition(origin.getY()).east(16);
+        helper.assertTrue(Config.asyncRegionLoops, "async region loops are off");
+        helper.startSequence().thenWaitUntil(() -> {
+            // A server that is behind runs its ticks without a pause, but loading takes real time.
+            if (index.regionForChunk(owned) == null) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5L));
+            }
+            helper.assertTrue(index.regionForChunk(owned) != null, "the chunk has no region owner");
+            helper.assertTrue(level.shouldTickBlocksAt(borderPos), "the border chunk is not ticking");
+            helper.assertTrue(index.regionForChunk(new ChunkPos(borderPos)) == null,
+                "the border chunk has an owner");
+            // A chunk that becomes loaded waits for the region beside it.
+            helper.assertTrue(ChunkPos.rangeClosed(owned, 2).allMatch(
+                    chunk -> level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null),
+                "chunks around the region are still loading");
+        }).thenExecute(() -> test.run(index, owned, borderPos));
+    }
+
+    private static long eastEdge(Region region) {
+        long edge = region.sections().iterator().nextLong();
+        for (long section : region.sections()) {
+            if (RegionSectionPos.x(section) > RegionSectionPos.x(edge)) {
+                edge = section;
+            }
+        }
+        return edge;
+    }
+
+    private static AABB cellCentre(long cell, int shift, int y) {
+        double size = 16 << shift;
+        return AABB.ofSize(new net.minecraft.world.phys.Vec3(
+            (RegionSectionPos.x(cell) + 0.5) * size, y, (RegionSectionPos.z(cell) + 0.5) * size),
+            2.0, 2.0, 2.0);
+    }
+
+    private static long east(long cell, int cells) {
+        return RegionSectionPos.pack(RegionSectionPos.x(cell) + cells, RegionSectionPos.z(cell));
+    }
+
+    // Whether the action waits for a region that is running when it starts.
+    private static boolean waitsFor(RegionTickState state, Runnable action) {
+        holdFor200Millis(state);
+        action.run();
+        boolean waited = !state.isInFlight();
+        state.awaitIdle();
+        return waited;
+    }
+
+    private static void holdFor200Millis(RegionTickState state) {
+        if (!hold(state, 200L)) {
+            throw new IllegalStateException("the region is already running");
+        }
+    }
+
+    // Whether the action finishes while the region runs. The region stops only after the action or
+    // after ten seconds, so a slow machine cannot make it look as if the action had waited.
+    private static boolean runsBeside(RegionTickState state, Runnable action) {
+        CountDownLatch finish = new CountDownLatch(1);
+        if (!hold(state, () -> finish.await(10L, TimeUnit.SECONDS))) {
+            throw new IllegalStateException("the region is already running");
+        }
+        action.run();
+        boolean running = state.isInFlight();
+        finish.countDown();
+        state.awaitIdle();
+        return running;
+    }
+
+    private static boolean hold(RegionTickState state, long millis) {
+        return hold(state, () -> Thread.sleep(millis));
+    }
+
+    // Does nothing to a region that is running already.
+    private static void holdUntilTold(RegionTickState state,
+                                      AtomicReference<CountDownLatch> finish) {
+        CountDownLatch next = new CountDownLatch(1);
+        if (hold(state, () -> next.await(1L, TimeUnit.SECONDS))) {
+            finish.set(next);
+        }
+    }
+
+    private interface Pause {
+        void run() throws InterruptedException;
+    }
+
+    private static boolean hold(RegionTickState state, Pause pause) {
+        if (!state.tryClaim()) {
+            return false;
+        }
+        RegionWorkers.submit(() -> {
+            try {
+                pause.run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                state.release();
+            }
+        }, failure -> { });
+        return true;
+    }
+
+    private static final class TestTicker implements TickingBlockEntity {
+        private final BlockPos pos;
+        private final AtomicBoolean removed;
+        private final Runnable onTick;
+
+        private TestTicker(BlockPos pos, AtomicBoolean removed, Runnable onTick) {
+            this.pos = pos;
+            this.removed = removed;
+            this.onTick = onTick;
+        }
+
+        @Override
+        public void tick() {
+            this.onTick.run();
+        }
+
+        @Override
+        public boolean isRemoved() {
+            return this.removed.get();
+        }
+
+        @Override
+        public BlockPos getPos() {
+            return this.pos;
+        }
+
+        @Override
+        public String getType() {
+            return "tessellate:test";
+        }
+    }
+
+    // Runs an action between the check for running regions and the start of the next ones. It has no
+    // position, so it is never skipped or ticked, but the level asks for one each tick: to group the
+    // block entities by region, to pick the ones that may tick, and then as it ticks them.
+    private static final class AfterCheck implements TickingBlockEntity {
+        private final LevelRegionIndex index;
+        private final AtomicBoolean removed;
+        private final Runnable action;
+        private long tick;
+        private int asked;
+
+        private AfterCheck(LevelRegionIndex index, AtomicBoolean removed, Runnable action) {
+            this.index = index;
+            this.removed = removed;
+            this.action = action;
+        }
+
+        @Override
+        public void tick() {
+        }
+
+        @Override
+        public boolean isRemoved() {
+            return this.removed.get();
+        }
+
+        @Override
+        public BlockPos getPos() {
+            if (this.tick != this.index.serverTick()) {
+                this.tick = this.index.serverTick();
+                this.asked = 0;
+            }
+            if (++this.asked == 3) {
+                this.action.run();
+            }
+            return null;
+        }
+
+        @Override
+        public String getType() {
+            return "tessellate:after_check";
+        }
+    }
+
+    // Ticked by the main thread only, as every block entity without an owner.
+    private static final class BorderTicker implements TickingBlockEntity {
+        private final BlockPos pos;
+        private final RegionTickState beside;
+        private int ticks;
+        private int ticksBesideRunning;
+        private int heldTicks;
+        private int ticksAtRelease = -1;
+        private boolean removed;
+
+        private BorderTicker(BlockPos pos, RegionTickState beside) {
+            this.pos = pos;
+            this.beside = beside;
+        }
+
+        @Override
+        public void tick() {
+            this.ticks++;
+            if (this.beside.isInFlight()) {
+                this.ticksBesideRunning++;
+            }
+        }
+
+        // Asked after each server tick: whether the region was held through five of them, and this
+        // ticked again afterwards.
+        private boolean pausedAndWentOn() {
+            if (this.heldTicks < 5) {
+                // Some main-thread work waits for the region, and then no tick passed beside it:
+                // count only the ticks that did, and hold it again.
+                if (this.beside.isInFlight()) {
+                    this.heldTicks++;
+                } else {
+                    hold(this.beside, 100L);
+                }
+                return false;
+            }
+            this.beside.awaitIdle();
+            if (this.ticksAtRelease < 0) {
+                this.ticksAtRelease = this.ticks;
+            }
+            return this.ticks > this.ticksAtRelease;
+        }
+
+        @Override
+        public boolean isRemoved() {
+            return this.removed;
+        }
+
+        @Override
+        public BlockPos getPos() {
+            return this.pos;
+        }
+
+        @Override
+        public String getType() {
+            return "tessellate:border_test";
+        }
+    }
+
     // Checking the region after the save returns is not enough: logout also leases the region
     // when it removes the player, after the save. Saving a player saves its effects, so this
     // effect sees the region as the save does.
@@ -845,16 +1304,14 @@ public final class RegionalChunkGameTestCases {
 
     private static void assertSaveWaitsForRegion(GameTestHelper helper, RegionTickState state,
             SaveProbe probe, Runnable save, String what) {
-        helper.assertTrue(Config.asyncRegionLoops && state.tryClaim(),
-            "could not claim the save-test player's region");
+        helper.assertTrue(Config.asyncRegionLoops, "async region loops are off");
         int savesBefore = probe.saves.get();
         probe.savedInFlight.set(false);
-        var release = java.util.concurrent.CompletableFuture.runAsync(state::release,
-            java.util.concurrent.CompletableFuture.delayedExecutor(200, TimeUnit.MILLISECONDS));
+        holdFor200Millis(state);
         try {
             save.run();
         } finally {
-            release.join();
+            state.awaitIdle();
         }
         helper.assertTrue(probe.saves.get() > savesBefore, what + " did not save the player");
         helper.assertTrue(!probe.savedInFlight.get(),
@@ -959,14 +1416,14 @@ public final class RegionalChunkGameTestCases {
         helper.assertTrue(sheep.hurt(level.damageSources().mobAttack(attacker), 1.0F),
             "could not trigger sheep panic");
 
-        helper.runAfterDelay(60, () -> {
+        // At any one moment it may be passing the place it started from.
+        helper.succeedWhen(() -> {
             double dx = sheep.getX() - sheepX;
             double dz = sheep.getZ() - sheepZ;
             helper.assertTrue(dx * dx + dz * dz > 0.25,
                 "damaged sheep did not run panic AI: " + mobAiState(level, sheep, dx, dz));
             sheep.discard();
             attacker.discard();
-            helper.succeed();
         });
     }
 

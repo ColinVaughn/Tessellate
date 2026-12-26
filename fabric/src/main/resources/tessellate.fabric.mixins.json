@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "FabricApiLookupCacheLockMixin",
-    "FabricEntityEnterSectionMixin"
+    "FabricEntityEnterSectionMixin",
+    "SableIgnoreOnPlaceMixin"
   ],
   "client": [],
   "injectors": {

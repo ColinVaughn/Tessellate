@@ -46,7 +46,8 @@ public abstract class NeoForgeLevelMixin implements PlatformHooksImpl.LevelAcces
             return;
         }
         List<BlockEntity> copy = List.copyOf(blockEntities);
-        DeferredMainThreadWork.defer(
+        // With the ticker, or the block entity could tick before it is loaded.
+        DeferredMainThreadWork.deferNew(
             MainThreadBoundaries.Boundary.BLOCK_ENTITY_REGISTRATION,
             () -> level.addFreshBlockEntities(copy));
         ci.cancel();

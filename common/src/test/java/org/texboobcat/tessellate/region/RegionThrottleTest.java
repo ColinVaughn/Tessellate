@@ -156,6 +156,21 @@ class RegionThrottleTest {
             "a single over-budget region must still be throttled");
     }
 
+    @Test
+    void aRegionALittleOverTheBudgetIsSlowedOnlyALittle() {
+        List<Region> regions = regionsCosting(58.0, 1.0);
+        RegionThrottle.apply(regions, true, ms(45.0), FLOOR, MAX_DIVISOR, 2);
+        assertEquals(45.0 / 58.0, regions.get(0).tickShare(), 0.001);
+        assertTrue(RegionThrottle.projectedTickNanos(regions, 2) <= ms(45.0));
+    }
+
+    @Test
+    void regionsThatShareTheLanesUseAllOfTheirTime() {
+        List<Region> regions = regionsCosting(40.0, 40.0, 40.0, 40.0);
+        RegionThrottle.apply(regions, true, ms(45.0), FLOOR, MAX_DIVISOR, 2);
+        assertEquals(45.0, RegionThrottle.projectedTickNanos(regions, 2) / 1e6, 0.1);
+    }
+
     // ---- the budget the throttle is given -----------------------------------------------------
 
     @Test

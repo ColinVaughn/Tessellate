@@ -10,7 +10,7 @@
     <rule ref="category/java/design.xml/CognitiveComplexity"/>
     <rule ref="category/java/design.xml/CyclomaticComplexity">
         <properties>
-            <!-- LevelRegionIndex totals 239; split it into subsystems if it reaches 250. -->
+            <!-- LevelRegionIndex totals 216; split it into subsystems if it reaches 250. -->
             <property name="classReportLevel" value="250"/>
         </properties>
     </rule>

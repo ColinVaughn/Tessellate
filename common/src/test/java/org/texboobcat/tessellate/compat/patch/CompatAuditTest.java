@@ -9,10 +9,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.texboobcat.tessellate.compat.sable.SableBlockPhysics;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -165,6 +168,10 @@ class CompatAuditTest {
                     failures.add(release + ": " + patch.id() + ": " + outcome);
                 }
             }
+            if ("sable".equals(audited)) {
+                missingSableMembers(classes).forEach(
+                    missing -> failures.add(release + ": SableBlockPhysics: " + missing));
+            }
             for (Map.Entry<AuditedMixin, List<String>> entry : mixinOutcomes.entrySet()) {
                 AuditedMixin mixin = entry.getKey();
                 List<String> problems = entry.getValue();
@@ -192,6 +199,30 @@ class CompatAuditTest {
         assertTrue(checked > 0, "no audited release contained a patched mod");
         assertTrue(failures.isEmpty(), "compat patches and mixins that no longer fit:\n  "
             + String.join("\n  ", failures));
+    }
+
+    // What Tessellate looks up by name at runtime and does without if it is missing.
+    private static List<String> missingSableMembers(Map<String, byte[]> classes) {
+        List<String> missing = new ArrayList<>();
+        if (!classes.containsKey(SableBlockPhysics.OWN_SHAPE.replace('.', '/'))) {
+            missing.add("no " + SableBlockPhysics.OWN_SHAPE);
+        }
+        for (SableBlockPhysics.Member member : SableBlockPhysics.MEMBERS) {
+            byte[] owner = classes.get(member.owner().replace('.', '/'));
+            ClassNode node = new ClassNode();
+            if (owner != null) {
+                new ClassReader(owner).accept(node, ClassReader.SKIP_CODE);
+            }
+            boolean found = node.methods.stream().anyMatch(method -> method.name.equals(member.name())
+                && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PUBLIC))
+                    == (Opcodes.ACC_STATIC | Opcodes.ACC_PUBLIC)
+                && Type.getArgumentCount(method.desc) == (member.takesState() ? 1 : 0)
+                && Type.getReturnType(method.desc).getClassName().equals(member.returns()));
+            if (!found) {
+                missing.add("no " + member);
+            }
+        }
+        return missing;
     }
 
     // The mod a release line is about: the jar's one patched mod, whatever its Modrinth project is

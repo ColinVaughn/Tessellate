@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.tessellate.Config;
 
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompatibilityTicksTest {
@@ -88,6 +90,38 @@ class CompatibilityTicksTest {
 
         assertEquals("example:machine", CompatibilityTicks.failedBlockEntityTypeId(
             new IllegalStateException("region failure", blockEntityFailure)));
+    }
+
+    // The main thread ticks an entity no region owns, whose search waits for a region that is itself
+    // about to tick an entity.
+    @Test
+    void aMainThreadEntityTickCanWaitForARegionThatTicksEntities() {
+        Config.reset();
+        CompatibilityTicks.configureRemoteEntitySerialization(true);
+        RegionTickState state = new RegionTickState(1);
+        CountDownLatch mainInsideTick = new CountDownLatch(1);
+        RegionWorkers.start();
+        try {
+            assertTrue(state.tryClaim());
+            RegionWorkers.submit(() -> {
+                try {
+                    // Times out once the main thread waits for the region before its tick.
+                    mainInsideTick.await(200, TimeUnit.MILLISECONDS);
+                    CompatibilityTicks.runEntityTick(() -> { });
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    state.release();
+                }
+            }, failure -> { });
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () ->
+                CompatibilityTicks.runEntityTick(() -> {
+                    mainInsideTick.countDown();
+                    state.awaitIdle();
+                }));
+        } finally {
+            RegionWorkers.stop(1);
+        }
     }
 
     private static void runBlockingTick(CountDownLatch entered, CountDownLatch release) {

@@ -130,7 +130,7 @@ final class MixinAudit {
                 continue;
             }
             shadows(target, runtime, priority, release, problems);
-            injectors(target, isSubtype, problems);
+            injectors(target, runtime, priority, release, isSubtype, problems);
         }
         return problems;
     }
@@ -238,8 +238,36 @@ final class MixinAudit {
         return null;
     }
 
-    private static void injectors(Target target, BiPredicate<String, String> isSubtype,
-                                  List<String> problems) {
+    // As addedField, for the methods a selector names.
+    private static List<MethodNode> addedMethods(String targetName, String name, String desc,
+                                                 int priority, Release release, String where,
+                                                 List<String> problems) {
+        List<MethodNode> methods = new ArrayList<>();
+        for (Map.Entry<String, byte[]> entry : release.classes().entrySet()) {
+            ClassNode candidate = new ClassNode();
+            new ClassReader(entry.getValue()).accept(candidate, 0);
+            AnnotationNode mixin = annotation(candidate.visibleAnnotations,
+                candidate.invisibleAnnotations, MIXIN);
+            if (mixin == null || !targets(mixin).contains(targetName)) {
+                continue;
+            }
+            List<MethodNode> added = candidate.methods.stream()
+                .filter(method -> method.name.equals(name) && (desc == null
+                    || method.desc.equals(desc)) && !has(method.visibleAnnotations,
+                    method.invisibleAnnotations, SHADOW)).toList();
+            int theirs = intValue(mixin, "priority",
+                release.configPriorities().getOrDefault(candidate.name, DEFAULT_PRIORITY));
+            if (!added.isEmpty() && theirs >= priority) {
+                problems.add(where + ": " + candidate.name + " adds it at priority " + theirs
+                    + ", which does not apply before this mixin's " + priority);
+            }
+            methods.addAll(added);
+        }
+        return methods;
+    }
+
+    private static void injectors(Target target, ClassNode runtime, int priority, Release release,
+                                  BiPredicate<String, String> isSubtype, List<String> problems) {
         for (MethodNode handler : target.view().methods) {
             AnnotationNode inject = annotation(handler.visibleAnnotations,
                 handler.invisibleAnnotations, INJECT);
@@ -254,6 +282,7 @@ final class MixinAudit {
                 ? Set.of("method", "at", "cancellable", "remap", "require")
                 : Set.of("method", "at", "remap", "require"), problems);
             List<MethodNode> methods = new ArrayList<>();
+            Set<MethodNode> added = new LinkedHashSet<>();
             for (String selector : strings(injector, "method")) {
                 Matcher parsed = SELECTOR.matcher(selector);
                 if (!parsed.matches()) {
@@ -266,7 +295,13 @@ final class MixinAudit {
                         methods.add(method);
                     }
                 }
+                if (methods.isEmpty() && target.vanilla()) {
+                    // Another mixin of the mod adds it. Compare it as the loader runs both mixins.
+                    added.addAll(addedMethods(target.runtimeName(), parsed.group(1),
+                        parsed.group(2), priority, release, where, problems));
+                }
             }
+            methods.addAll(added);
             if (methods.isEmpty()) {
                 problems.add(where + ": no method " + strings(injector, "method") + " in "
                     + target.runtimeName());
@@ -277,8 +312,11 @@ final class MixinAudit {
                 for (MethodNode method : methods) {
                     List<AbstractInsnNode> found = points(method, at, where, target, problems);
                     points += found.size();
+                    // Handlers keep their place in the class when the mixin is remapped.
+                    MethodNode checked = !added.contains(method) ? handler
+                        : runtime.methods.get(target.view().methods.indexOf(handler));
                     for (AbstractInsnNode insn : found) {
-                        handler(handler, inject != null, method, insn, where, isSubtype,
+                        handler(checked, inject != null, method, insn, where, isSubtype,
                             problems);
                     }
                 }

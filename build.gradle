@@ -9,6 +9,8 @@ architectury {
     minecraft = minecraft_version
 }
 
+ext.testProcessors = '-XX:ActiveProcessorCount=8'
+
 allprojects {
     version = rootProject.mod_version
     group = rootProject.mod_group_id
@@ -99,6 +101,7 @@ subprojects {
 
     tasks.named('test', Test) {
         useJUnitPlatform()
+        jvmArgs testProcessors
         workingDir = layout.buildDirectory.dir('test-run').get().asFile
         doFirst { getWorkingDir().mkdirs() }
         testLogging {

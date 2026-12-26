@@ -40,6 +40,12 @@ public final class RegionSectionPos {
         return Math.max(Math.abs(x(a) - x(b)), Math.abs(z(a) - z(b)));
     }
 
+    static boolean isWithin(long packed, long minX, long maxX, long minZ, long maxZ) {
+        int x = x(packed);
+        int z = z(packed);
+        return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+    }
+
     public static String toString(long packed) {
         return "[" + x(packed) + ", " + z(packed) + "]";
     }

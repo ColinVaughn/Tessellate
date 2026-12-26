@@ -61,6 +61,22 @@ public interface PatchOp {
     }
 
     /**
+     * Calls the static {@code hook} with the receiver, as an {@code Object}, when each selected
+     * instance method starts.
+     */
+    static PatchOp callOnEntry(MethodQuery methods, Sym hook, Expect expect) {
+        return new CallHook(methods, hook, true, expect);
+    }
+
+    /**
+     * As {@link #callOnEntry}, when each selected {@code void} method returns, and not when it
+     * throws.
+     */
+    static PatchOp callOnReturn(MethodQuery methods, Sym hook, Expect expect) {
+        return new CallHook(methods, hook, false, expect);
+    }
+
+    /**
      * Starts each selected {@code void} method with a call to the static {@code hook}, returning at
      * once if it returns true. The hook takes the receiver (for an instance method) and the
      * method's arguments; {@code Object} may stand in for any reference type, so the mod's own
@@ -68,6 +84,15 @@ public interface PatchOp {
      */
     static PatchOp guard(MethodQuery methods, Sym hook, Expect expect) {
         return new GuardMethods(methods, hook, expect);
+    }
+
+    /**
+     * Lets a hook answer for methods that return an object. It takes the receiver, for an instance
+     * method, and the arguments, as for {@link #guard}, and returns {@code Object[]}: null to let
+     * the method run, or an array with the value to return instead, which may be null.
+     */
+    static PatchOp answer(MethodQuery methods, Sym hook, Expect expect) {
+        return new AnswerMethods(methods, hook, expect);
     }
 
     /**

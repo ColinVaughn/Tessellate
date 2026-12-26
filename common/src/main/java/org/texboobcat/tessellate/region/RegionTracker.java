@@ -36,6 +36,34 @@ public final class RegionTracker {
         serverTickNanos = nanos;
     }
 
+    private static boolean betweenTicks;
+
+    // The time regions get this tick depends on these; see TickClock.
+    public static void beginServerTick(long nanosPerTick, boolean wholeTick) {
+        betweenTicks = false;
+        RegionGate.CLOCK.beginTick(System.nanoTime(),
+            wholeTick ? TickClock.WHOLE_TICK : nanosPerTick);
+    }
+
+    public static void endServerTick() {
+        RegionGate.CLOCK.endTick(System.nanoTime());
+        betweenTicks = true;
+        startLateTurns();
+    }
+
+    public static long currentTick() {
+        return RegionGate.CLOCK.tick();
+    }
+
+    public static void startLateTurns() {
+        if (!betweenTicks) {
+            return;
+        }
+        for (LevelRegionIndex index : INDEXES.values()) {
+            index.startLateTurns();
+        }
+    }
+
     public static ViolationLog violations() {
         return VIOLATIONS;
     }
@@ -103,14 +131,26 @@ public final class RegionTracker {
         }
         LevelRegionIndex index = INDEXES.get(level.dimension());
         if (index != null) {
+            MainThreadCalls.serve();
             recordServerTickNanos(lastServerTickNanos(level.getServer()));
             index.tick();
-            if (level.getBlockTicks() instanceof RegionalLevelTicks<?> blockTicks) {
-                blockTicks.reconcile(index);
-            }
-            if (level.getFluidTicks() instanceof RegionalLevelTicks<?> fluidTicks) {
-                fluidTicks.reconcile(index);
-            }
+            reconcileScheduledTicks(level, index);
+        }
+    }
+
+    static void updateLinks(ServerLevel level) {
+        LevelRegionIndex index = Config.regionsEnabled ? index(level) : null;
+        if (index != null && index.updateLinks()) {
+            reconcileScheduledTicks(level, index);
+        }
+    }
+
+    private static void reconcileScheduledTicks(ServerLevel level, LevelRegionIndex index) {
+        if (level.getBlockTicks() instanceof RegionalLevelTicks<?> blockTicks) {
+            blockTicks.reconcile(index);
+        }
+        if (level.getFluidTicks() instanceof RegionalLevelTicks<?> fluidTicks) {
+            fluidTicks.reconcile(index);
         }
     }
 
@@ -125,6 +165,8 @@ public final class RegionTracker {
 
     // Commands, saves and shutdown all need the same consistent-world boundary.
     public static void quiesceAndDrain() {
+        // Keeps the regions idle until the next server tick.
+        betweenTicks = false;
         if (RegionWorkers.anyTaskInFlight()) {
             RegionWorkers.awaitIdle();
         }
@@ -243,8 +285,8 @@ public final class RegionTracker {
 
     // A worker asked for a chunk that was not already loaded.
     //
-    // It cannot fetch one without blocking on the main thread, which is waiting for it, so the
-    // only safe response is to stop ticking in parallel.
+    // Usually the main thread loads it meanwhile; see MainThreadCalls. Where the worker cannot wait
+    // for that, the only safe response is to stop ticking in parallel.
     public static void reportUnavailableChunk(int chunkX, int chunkZ, Object status) {
         UNAVAILABLE_CHUNKS.incrementAndGet();
         degradeToSerial("unloaded_chunk", "a region worker needed chunk [" + chunkX + ", "

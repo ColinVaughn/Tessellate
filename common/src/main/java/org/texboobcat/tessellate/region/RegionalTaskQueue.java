@@ -56,6 +56,9 @@ final class RegionalTaskQueue {
                 && task.claimed.compareAndSet(false, true)) {
                 tasks.remove();
                 runLogged(task);
+                if (RegionWorkers.shouldStop()) {
+                    return;
+                }
             }
         }
     }

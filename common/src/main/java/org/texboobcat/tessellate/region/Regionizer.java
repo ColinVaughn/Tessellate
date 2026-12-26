@@ -2,6 +2,12 @@ package org.texboobcat.tessellate.region;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntLists;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -12,7 +18,12 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 // Regions are connected components of ticking sections under Chebyshev distance <= mergeRadius,
 // so distinct regions are always more than mergeRadius sections apart. With shift 2 and radius
@@ -40,6 +51,19 @@ public final class Regionizer {
     // Ticking chunks per section. A section stays in a region while at least one of its chunks is
     // ticking, so chunk churn inside a section costs nothing.
     private final Long2ObjectMap<LongSet> chunksBySection = new Long2ObjectOpenHashMap<>();
+
+    // See RegionLink. Null while no change is queued.
+    private List<RegionLink> links = List.of();
+    private List<RegionLink> pendingLinks;
+    // The regions near any of the links, as of the last update.
+    private Set<Region> linked = Set.of();
+    // The links in groups that are near each other, even if nothing ticks between them.
+    private List<List<RegionLink>> linkGroups = List.of();
+    // During an update: which groups each section is near, by their position in linkGroups. Built
+    // when first needed. A section that was removed since does no harm, one that was added does.
+    private Long2ObjectMap<IntList> groupsBySection;
+    // During an update that changes the links: the regions that they may have held together.
+    private Set<Region> unlinked = Set.of();
 
     private int nextRegionId = 1;
     private long mergeCount;
@@ -71,6 +95,11 @@ public final class Regionizer {
 
     public Collection<Region> regions() {
         return Collections.unmodifiableCollection(this.regionsById.values());
+    }
+
+    // Of all regions together.
+    public int sectionCount() {
+        return sectionsForReader().size();
     }
 
     public long mergeCount() {
@@ -150,13 +179,89 @@ public final class Regionizer {
     }
 
     public boolean hasPendingChanges() {
-        return !this.pendingAdd.isEmpty() || !this.pendingRemove.isEmpty();
+        return !this.pendingAdd.isEmpty() || !this.pendingRemove.isEmpty()
+            || this.pendingLinks != null;
     }
 
-    // Main thread, once the affected merge neighborhood is idle.
+    // Replaces all links. In the same order as before, or it counts as a change.
+    public void queueLinks(List<RegionLink> next) {
+        this.pendingLinks = next.equals(this.links) ? null : List.copyOf(next);
+    }
+
+    public List<RegionLink> links() {
+        return this.links;
+    }
+
+    // The regions near a link.
+    public Set<Region> linkedRegions() {
+        return this.linked;
+    }
+
+    // Those that the next update may merge or split because of the links. All have to be idle for it.
+    public Set<Region> regionsToRelink() {
+        if (this.pendingLinks == null) {
+            return this.linked;
+        }
+        Set<Region> regions = new LinkedHashSet<>(this.linked);
+        for (RegionLink link : this.pendingLinks) {
+            regions.addAll(regionsNear(link));
+        }
+        return regions;
+    }
+
+    private Set<Region> regionsNear(RegionLink link) {
+        Set<Region> near = new LinkedHashSet<>();
+        for (LongIterator it = sectionsNear(List.of(link)).iterator(); it.hasNext(); ) {
+            near.add(regionForSection(it.nextLong()));
+        }
+        return near;
+    }
+
+    private LongSet sectionsNear(List<RegionLink> links) {
+        LongSet near = new LongOpenHashSet();
+        for (RegionLink link : links) {
+            addSectionsNear(link.home(), near);
+            addSectionsNear(link.away(), near);
+        }
+        return near;
+    }
+
+    private void addSectionsNear(RegionLink.Cells cells, LongSet near) {
+        Long2ObjectMap<Region> sections = sectionsForReader();
+        long minX = (long) cells.minX() - this.mergeRadius;
+        long maxX = (long) cells.maxX() + this.mergeRadius;
+        long minZ = (long) cells.minZ() - this.mergeRadius;
+        long maxZ = (long) cells.maxZ() + this.mergeRadius;
+        // Something huge, or flung across the world.
+        if ((maxX - minX + 1.0) * (maxZ - minZ + 1.0) > sections.size()) {
+            for (LongIterator it = sections.keySet().iterator(); it.hasNext(); ) {
+                long section = it.nextLong();
+                if (RegionSectionPos.isWithin(section, minX, maxX, minZ, maxZ)) {
+                    near.add(section);
+                }
+            }
+            return;
+        }
+        for (long x = minX; x <= maxX; x++) {
+            for (long z = minZ; z <= maxZ; z++) {
+                long section = RegionSectionPos.pack((int) x, (int) z);
+                if (sections.containsKey(section)) {
+                    near.add(section);
+                }
+            }
+        }
+    }
+
+    // Main thread, once the affected merge neighborhood and regionsToRelink() are idle.
     public void update() {
         this.updatingThread = Thread.currentThread();
         try {
+            if (this.pendingLinks != null) {
+                this.links = this.pendingLinks;
+                this.linkGroups = groupsOf(this.links);
+                this.pendingLinks = null;
+                this.unlinked = new LinkedHashSet<>(this.linked);
+            }
             if (!this.pendingRemove.isEmpty()) {
                 LongSet removals = new LongOpenHashSet(this.pendingRemove);
                 this.pendingRemove.clear();
@@ -170,13 +275,71 @@ public final class Regionizer {
                 for (LongIterator it = additions.iterator(); it.hasNext(); ) {
                     applyAdd(it.nextLong());
                 }
+                this.groupsBySection = null;
             }
+            for (Region region : this.unlinked) {
+                if (this.regionsById.get(region.id()) == region) {
+                    splitIfDisconnected(region);
+                }
+            }
+            this.unlinked = Set.of();
+            mergeLinkedRegions();
         } finally {
+            this.groupsBySection = null;
             // Topology changes are rare, so copying the whole map here is cheap next to a hash
             // lookup on every worker-side owner query.
             this.publishedSections = new Long2ObjectOpenHashMap<>(this.sectionToRegion);
             this.updatingThread = null;
         }
+    }
+
+    private void mergeLinkedRegions() {
+        for (Region region : this.linked) {
+            region.linkTo(Set.of());
+        }
+        if (this.links.isEmpty()) {
+            this.linked = Set.of();
+            return;
+        }
+        // By a section near each group, since a later group can merge the region of an earlier one.
+        Long2ObjectMap<List<RegionLink>> groups = new Long2ObjectOpenHashMap<>();
+        for (List<RegionLink> group : this.linkGroups) {
+            LongSet near = sectionsNear(group);
+            if (near.isEmpty()) {
+                continue;
+            }
+            Set<Region> regions = new LinkedHashSet<>();
+            near.forEach((long section) -> regions.add(regionForSection(section)));
+            if (regions.size() > 1) {
+                List<Region> together = new ArrayList<>(regions);
+                merge(largest(together), together);
+            }
+            groups.computeIfAbsent(near.iterator().nextLong(), key -> new ArrayList<>())
+                .addAll(group);
+        }
+        Map<Region, Set<Object>> owners = new LinkedHashMap<>();
+        groups.long2ObjectEntrySet().forEach(entry -> {
+            Set<Object> linkedTo = owners.computeIfAbsent(regionForSection(entry.getLongKey()),
+                region -> Collections.newSetFromMap(new IdentityHashMap<>()));
+            entry.getValue().forEach(link -> linkedTo.add(link.owner()));
+        });
+        owners.forEach(Region::linkTo);
+        this.linked = owners.keySet();
+    }
+
+    private List<List<RegionLink>> groupsOf(List<RegionLink> all) {
+        List<List<RegionLink>> groups = new ArrayList<>();
+        List<RegionLink> rest = new ArrayList<>(all);
+        while (!rest.isEmpty()) {
+            List<RegionLink> group = new ArrayList<>();
+            group.add(rest.removeLast());
+            for (int i = 0; i < group.size(); i++) {
+                RegionLink link = group.get(i);
+                rest.removeIf(other -> link.within(this.mergeRadius, other) && group.add(other));
+            }
+            groups.add(group);
+        }
+        return groups;
     }
 
     private void applyAdd(long section) {
@@ -200,24 +363,31 @@ public final class Regionizer {
         this.sectionToRegion.put(section, survivor);
 
         if (neighbors.size() > 1) {
-            List<Region> absorbed = new ArrayList<>(neighbors.size() - 1);
-            for (Region other : neighbors) {
-                if (other == survivor) {
-                    continue;
-                }
-                for (LongIterator it = other.sections().iterator(); it.hasNext(); ) {
-                    long s = it.nextLong();
-                    survivor.addSection(s);
-                    this.sectionToRegion.put(s, survivor);
-                }
-                this.regionsById.remove(other.id());
-                absorbed.add(other);
+            merge(survivor, neighbors);
+        }
+    }
+
+    private void merge(Region survivor, List<Region> regions) {
+        List<Region> absorbed = new ArrayList<>(regions.size() - 1);
+        for (Region other : regions) {
+            if (other == survivor) {
+                continue;
             }
-            this.mergeCount++;
-            this.listener.onRegionsMerged(survivor, absorbed);
-            for (Region dead : absorbed) {
-                this.listener.onRegionDestroyed(dead);
+            for (LongIterator it = other.sections().iterator(); it.hasNext(); ) {
+                long s = it.nextLong();
+                survivor.addSection(s);
+                this.sectionToRegion.put(s, survivor);
             }
+            this.regionsById.remove(other.id());
+            absorbed.add(other);
+            if (this.unlinked.contains(other)) {
+                this.unlinked.add(survivor);
+            }
+        }
+        this.mergeCount++;
+        this.listener.onRegionsMerged(survivor, absorbed);
+        for (Region dead : absorbed) {
+            this.listener.onRegionDestroyed(dead);
         }
     }
 
@@ -234,7 +404,14 @@ public final class Regionizer {
             return;
         }
 
+        splitIfDisconnected(region);
+    }
+
+    private void splitIfDisconnected(Region region) {
         List<LongSet> components = connectedComponents(region.sections());
+        if (components.size() > 1) {
+            components = joinLinked(components);
+        }
         if (components.size() <= 1) {
             return;
         }
@@ -321,6 +498,71 @@ public final class Regionizer {
             components.add(connectedComponent(start, unvisited));
         }
         return components;
+    }
+
+    // Joins the components that are near the same group of links.
+    private List<LongSet> joinLinked(List<LongSet> components) {
+        if (this.linkGroups.isEmpty()) {
+            return components;
+        }
+        Int2ObjectMap<LongSet> byGroup = new Int2ObjectOpenHashMap<>();
+        List<LongSet> joined = new ArrayList<>(components.size());
+        for (LongSet component : components) {
+            IntSet groups = groupsNear(component);
+            Set<LongSet> others = componentsNear(groups, byGroup);
+            LongSet together = union(component, others);
+            if (!others.isEmpty()) {
+                joined.removeIf(others::contains);
+                byGroup.replaceAll((group, near) -> others.contains(near) ? together : near);
+            }
+            for (IntIterator it = groups.iterator(); it.hasNext(); ) {
+                byGroup.put(it.nextInt(), together);
+            }
+            joined.add(together);
+        }
+        return joined;
+    }
+
+    private IntSet groupsNear(LongSet component) {
+        IntSet groups = new IntOpenHashSet();
+        for (LongIterator it = component.iterator(); it.hasNext(); ) {
+            groups.addAll(groupsNear(it.nextLong()));
+        }
+        return groups;
+    }
+
+    private static Set<LongSet> componentsNear(IntSet groups, Int2ObjectMap<LongSet> byGroup) {
+        Set<LongSet> components = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (IntIterator it = groups.iterator(); it.hasNext(); ) {
+            LongSet component = byGroup.get(it.nextInt());
+            if (component != null) {
+                components.add(component);
+            }
+        }
+        return components;
+    }
+
+    private static LongSet union(LongSet component, Set<LongSet> others) {
+        LongSet together = component;
+        for (LongSet other : others) {
+            LongSet larger = other.size() > together.size() ? other : together;
+            larger.addAll(larger == other ? together : other);
+            together = larger;
+        }
+        return together;
+    }
+
+    private IntList groupsNear(long section) {
+        if (this.groupsBySection == null) {
+            this.groupsBySection = new Long2ObjectOpenHashMap<>();
+            for (int i = 0; i < this.linkGroups.size(); i++) {
+                int group = i;
+                sectionsNear(this.linkGroups.get(i)).forEach((long near) ->
+                    this.groupsBySection.computeIfAbsent(near, key -> new IntArrayList(1))
+                        .add(group));
+            }
+        }
+        return this.groupsBySection.getOrDefault(section, IntLists.EMPTY_LIST);
     }
 
     private LongSet connectedComponent(long start, LongSet unvisited) {

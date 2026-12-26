@@ -84,7 +84,7 @@ def server_state(rcon):
     out = rcon.command("tessellate regions")
     sharded = "shardEntityStorage=true" in out.replace(" ", "")
     shards = re.search(r"(\d+) shard\(s\)", out)
-    throttled = re.search(r"1/([2-9]|\d\d+) rate", out) is not None
+    throttled = re.search(r"\b\d{1,2}% rate", out) is not None
     return sharded, int(shards.group(1)) if shards else 0, throttled
 
 

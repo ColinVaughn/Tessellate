@@ -11,7 +11,7 @@ class SableCompatTest {
 
     @Test
     void anUnsupportedSableIsNotReportedAsAFailure() {
-        SableCompat.init("2.0.7");
+        SableCompat.init("2.0.8");
 
         PatchRecord record = PatchLedger.records().stream()
             .filter(r -> r.id().equals(SableCompat.PLOT_RESOLVER_ID)).findFirst().orElseThrow();

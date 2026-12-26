@@ -48,8 +48,8 @@ class CompatPatchPluginTest {
 
     @Test
     void anUnauditedVersionIsUnsupportedPerPatch() throws Throwable {
-        assertEquals(expect("UNSUPPORTED_VERSION", "sable 2.0.7 is outside [1.0.4,2.0.6]"),
-            onLoad("", "2.0.7"));
+        assertEquals(expect("UNSUPPORTED_VERSION", "sable 2.0.8 is outside [1.0.4,2.0.7]"),
+            onLoad("", "2.0.8"));
     }
 
     @Test

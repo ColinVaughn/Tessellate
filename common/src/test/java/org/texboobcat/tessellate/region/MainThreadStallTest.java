@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -126,6 +127,24 @@ class MainThreadStallTest {
         assertTrue(globalWait >= 250, "global drain only waited " + globalWait + " ms");
         System.out.println("deferred block update drain, region overrunning 300 ms: global "
             + globalWait + " ms, area-scoped " + scopedWait + " ms");
+    }
+
+    @Test
+    void aBlockUpdateThatWaitsDoesNotHoldBackNewEntities() {
+        AtomicBoolean mayUpdate = new AtomicBoolean();
+        List<String> ran = new ArrayList<>();
+        DeferredMainThreadWork.deferWhen(MainThreadBoundaries.Boundary.CROSS_REGION_WRITES,
+            mayUpdate::get, () -> ran.add("update"));
+        DeferredMainThreadWork.defer(() -> ran.add("after it"));
+        DeferredMainThreadWork.deferNew(MainThreadBoundaries.Boundary.ENTITY_LIFECYCLE,
+            () -> ran.add("entity"));
+
+        DeferredMainThreadWork.drain();
+        assertEquals(List.of("entity"), ran);
+
+        mayUpdate.set(true);
+        DeferredMainThreadWork.drain();
+        assertEquals(List.of("entity", "update", "after it"), ran);
     }
 
     @Test

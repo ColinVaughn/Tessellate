@@ -2,6 +2,7 @@ package org.texboobcat.tessellate.region;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import org.jetbrains.annotations.Nullable;
 import org.texboobcat.tessellate.guard.RegionThreadContext;
@@ -78,6 +79,23 @@ public final class CrossRegionExplosions {
             }
         }
         return elsewhere == null ? null : new Split(here, elsewhere);
+    }
+
+    /** Whether this is a region worker and the explosion can reach blocks that are not loaded. */
+    public static boolean reachesMissingChunk(ServerLevel level, double x, double z, float radius) {
+        if (!RegionWorkers.isWorkerThread()) {
+            return false;
+        }
+        // It looks for blocks between itself and entities up to twice the radius away. The rays
+        // that break blocks end before that. The rest is for the size of an entity.
+        double reach = radius * 2.0 + 3.0;
+        return !level.hasChunksAt(Mth.floor(x - reach), Mth.floor(z - reach),
+            Mth.floor(x + reach), Mth.floor(z + reach));
+    }
+
+    /** Queues the explosion for the main thread, once this worker's region is idle. */
+    public static void deferWhole(Runnable explosion) {
+        DeferredMainThreadWork.defer(MainThreadBoundaries.Boundary.CROSS_REGION_WRITES, explosion);
     }
 
     /** Queues {@code finalize} to break a copy of {@code blocks} on the main thread. */
