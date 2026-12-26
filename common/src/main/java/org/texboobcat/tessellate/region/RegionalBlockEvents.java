@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /** Region-owned equivalent of ServerLevel's ordered, deduplicating block-event set. */
 public final class RegionalBlockEvents {
@@ -27,6 +28,8 @@ public final class RegionalBlockEvents {
 
     private static final class EventQueue {
         private final LinkedHashSet<BlockEventData> events = new LinkedHashSet<>();
+        // Those whose chunk did not tick when it was their turn, until all others had one as well.
+        private final List<BlockEventData> waiting = new ArrayList<>();
 
         synchronized boolean add(BlockEventData event) {
             return this.events.add(event);
@@ -43,21 +46,40 @@ public final class RegionalBlockEvents {
         }
 
         synchronized boolean remove(BlockEventData event) {
-            return this.events.remove(event);
+            return this.events.remove(event) || this.waiting.remove(event);
         }
 
         synchronized int removeInside(BoundingBox area) {
-            int before = this.events.size();
+            int before = size();
             this.events.removeIf(event -> area.isInside(event.pos()));
-            return before - this.events.size();
+            this.waiting.removeIf(event -> area.isInside(event.pos()));
+            return before - size();
         }
 
         synchronized List<BlockEventData> snapshot() {
-            return List.copyOf(this.events);
+            List<BlockEventData> all = new ArrayList<>(this.events);
+            all.addAll(this.waiting);
+            return all;
         }
 
-        synchronized boolean isEmpty() {
-            return this.events.isEmpty();
+        synchronized int size() {
+            return this.events.size() + this.waiting.size();
+        }
+
+        synchronized void addWaiting(BlockEventData event) {
+            this.waiting.add(event);
+        }
+
+        // Once every event had its turn. Returns how many there are twice now.
+        synchronized int endWaiting() {
+            int before = size();
+            this.events.addAll(this.waiting);
+            this.waiting.clear();
+            return before - size();
+        }
+
+        synchronized boolean hasTurnsLeft() {
+            return !this.events.isEmpty();
         }
     }
 
@@ -98,46 +120,53 @@ public final class RegionalBlockEvents {
         add(queue(targetId), event);
     }
 
-    /** Runs the queue selected by the current region binding, or the unowned queue on main. */
-    public void drainCurrent() {
+    /**
+     * Runs the queue selected by the current region binding, or the unowned queue on main. Returns
+     * false if the region had to stop before the end of it. The rest runs next time.
+     */
+    public boolean drainCurrent() {
         Region bound = RegionThreadContext.current();
         int queueId = this.regionalRouting && bound != null ? bound.id() : UNOWNED;
         EventQueue queue = queueId < 0 ? this.unowned : this.regions.get(queueId);
         if (queue == null) {
-            return;
+            return true;
         }
 
-        List<BlockEventData> reschedule = new ArrayList<>(64);
         BlockEventData event;
         while ((event = poll(queue)) != null) {
-            process(event, queueId, reschedule);
+            process(event, queueId, waiting -> {
+                queue.addWaiting(waiting);
+                this.pending.incrementAndGet();
+            });
+            if (RegionWorkers.shouldStop()) {
+                break;
+            }
+        }
+        if (queue.hasTurnsLeft()) {
+            return false;
         }
 
         // Vanilla drains events raised by callbacks in this same pass. Only positions that were
         // not ticking are appended after the pass and retried next tick.
-        for (BlockEventData deferred : reschedule) {
-            add(queue, deferred);
-        }
+        this.pending.addAndGet(-queue.endWaiting());
+        return true;
     }
 
-    private void process(BlockEventData event, int queueId, List<BlockEventData> reschedule) {
+    private void process(BlockEventData event, int queueId, Consumer<BlockEventData> wait) {
         if (ownerId(event) != queueId) {
             add(event);
             return;
         }
         if (!this.level.shouldTickBlocksAt(event.pos())) {
-            reschedule.add(event);
+            wait.accept(event);
             return;
         }
 
         // A piston can push twelve blocks and inspect the block after them.
         if (event.block() instanceof net.minecraft.world.level.block.piston.PistonBaseBlock
             && !RedstoneUpdates.canRun(this.level, event.pos(), 16)) {
-            RedstoneUpdates.defer(this.level, event.pos(), 16, () -> {
-                List<BlockEventData> retry = new ArrayList<>();
-                process(event, queueId, retry);
-                retry.forEach(this::add);
-            });
+            RedstoneUpdates.defer(this.level, event.pos(), 16,
+                () -> process(event, queueId, this::add));
             return;
         }
 
@@ -197,7 +226,7 @@ public final class RegionalBlockEvents {
             moveMisowned(entry.getKey(), entry.getValue());
         }
         moveMisowned(UNOWNED, this.unowned);
-        this.regions.entrySet().removeIf(entry -> entry.getValue().isEmpty()
+        this.regions.entrySet().removeIf(entry -> entry.getValue().size() == 0
             && this.index.regionizer().regionForId(entry.getKey()) == null);
         this.topologyVersion = currentTopology;
     }

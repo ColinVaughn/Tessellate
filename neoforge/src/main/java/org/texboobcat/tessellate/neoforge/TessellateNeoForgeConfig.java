@@ -32,7 +32,8 @@ public final class TessellateNeoForgeConfig {
             "Sections within this Chebyshev distance belong to the same region.",
             "Two distinct regions are therefore always more than this many sections apart,",
             "which is the buffer that makes cross-region reads safe.",
-            "With sectionShift 2 and mergeRadius 2 the guaranteed buffer is 128 blocks.")
+            "With sectionShift 2 and mergeRadius 2 the guaranteed buffer is 128 blocks.",
+            "With sectionShift 0 or 1 at least 7 or 4 is used: a conduit reaches 98 blocks.")
         .defineInRange("regions.mergeRadius", 2, 2, 16);
 
     private static final ModConfigSpec.IntValue VERIFY_INTERVAL = BUILDER
@@ -94,7 +95,9 @@ public final class TessellateNeoForgeConfig {
         .comment(
             "Minimum per-tick budget, in milliseconds, for all region work combined.",
             "The adaptive budget can grow up to targetTickMillis when the rest of the server is",
-            "cheap, but never falls below this floor when non-region overhead is high.")
+            "cheap, but never falls below this floor when non-region overhead is high.",
+            "A region that cannot finish in time also gets at least this long before it has to stop",
+            "and go on in the next server tick.")
         .defineInRange("regions.budgetMillis", 25.0, 1.0, 45.0);
 
     private static final ModConfigSpec.DoubleValue TARGET_TICK_MILLIS = BUILDER
@@ -185,11 +188,14 @@ public final class TessellateNeoForgeConfig {
 
     private static final ModConfigSpec.BooleanValue ASYNC_REGION_LOOPS = BUILDER
         .comment(
-            "Let complete region envelopes survive beyond the server tick that dispatched them.",
+            "Let a region's tick take longer than one server tick, so that a slow region only slows",
+            "itself.",
             "",
-            "A busy region keeps its claim and misses only its own next slot. Main-thread entity",
-            "loading, packets, commands, chunk-status changes and saves lease only the affected",
-            "region; topology changes block only their merge neighborhood.")
+            "When the main thread needs a region that is not done in time, for example to handle the",
+            "players in it, the region stops between two entities, block entities or blocks and goes",
+            "on in the next server tick. Players keep ticking in every server tick.",
+            "",
+            "Set to false to have the whole server wait for the slowest region instead.")
         .define("regions.asyncRegionLoops", true);
 
     private static final ModConfigSpec.IntValue WORKER_THREADS = BUILDER

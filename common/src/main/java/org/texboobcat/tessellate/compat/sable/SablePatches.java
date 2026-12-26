@@ -18,7 +18,7 @@ import java.util.List;
  * serialize the shared state: the fixes from ryanhcode/sable#1514 plus the
  * {@code VoxelNeighborhoodState} memo caches, which that PR misses.
  *
- * Audited against every Sable release, 1.0.4 to 2.0.6, by the {@code compatAudit} Gradle task;
+ * Audited against every Sable release, 1.0.4 to 2.0.7, by the {@code compatAudit} Gradle task;
  * rerun it when Sable changes these classes. In game, a patch that no longer fits is skipped and
  * reported.
  */
@@ -26,18 +26,29 @@ public final class SablePatches {
 
     public static final String MOD_ID = "sable";
     /** Versions every patch here was audited against. Widen after a passing audit. */
-    public static final String VERSIONS = "[1.0.4,2.0.6]";
+    public static final String VERSIONS = "[1.0.4,2.0.7]";
     // The patches SableModule.requiredForParallel() requires.
     public static final String BATCH_PHYSICS_UPDATES = "sable.common-events.batch-physics-updates";
     public static final String SERIALIZE_BLOCK_CHANGES =
         "sable.physics-system.serialize-block-changes";
     public static final String WORKER_BODY_CHANGES = "sable.rapier-pipeline.worker-body-changes";
+    public static final String WORKER_VELOCITIES = "sable.rapier-pipeline.worker-velocities";
+    public static final String RECORD_VELOCITIES = "sable.sub-level-container.record-velocities";
+    public static final String LEASE_FOR_HANDLES = "sable.rapier-pipeline.lease-for-handles";
+    static final String PHYSICS_OBJECT =
+        "dev.ryanhcode.sable.api.physics.object.ArbitraryPhysicsObject";
+    public static final String SERIALIZE_NATIVE_CALLS = "sable.rapier-natives.serialize-calls";
+    public static final String LEASE_REGIONS = "sable.sub-level-container.lease-regions";
 
     public static final String LEVEL_ACCELERATOR = "dev.ryanhcode.sable.util.LevelAccelerator";
     public static final String PHYSICS_SYSTEM =
         "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem";
     public static final String RAPIER_PIPELINE =
         "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline";
+    // The native methods of the physics library.
+    public static final String RAPIER_NATIVES =
+        "dev.ryanhcode.sable.physics.impl.rapier.Rapier3D";
+    static final String PHYSICS_PIPELINE = "dev.ryanhcode.sable.api.physics.PhysicsPipeline";
     public static final String VOXEL_NEIGHBORHOOD =
         "dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState";
     public static final String COMMON_EVENTS = "dev.ryanhcode.sable.SableCommonEvents";
@@ -50,6 +61,26 @@ public final class SablePatches {
         "dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager";
     public static final String SUB_LEVEL_CONTAINER =
         "dev.ryanhcode.sable.api.sublevel.SubLevelContainer";
+    public static final String SERVER_CONTAINER =
+        "dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer";
+    public static final String LEVEL_PLOT = "dev.ryanhcode.sable.sublevel.plot.LevelPlot";
+    public static final String ASSEMBLY_HELPER = "dev.ryanhcode.sable.api.SubLevelAssemblyHelper";
+    public static final String ENTITY_COLLISION =
+        "dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision";
+    public static final String FLOATING_BLOCKS =
+        "dev.ryanhcode.sable.physics.floating_block.FloatingBlockData";
+    public static final String MASS_TRACKER = "dev.ryanhcode.sable.api.physics.mass.MassTracker";
+    // Its memo of each block state's center of mass.
+    public static final String CENTER_OF_MASS_MEMO =
+        "dev.ryanhcode.sable.api.physics.mass.MassTracker$1";
+    static final String SUB_LEVEL = "dev.ryanhcode.sable.sublevel.SubLevel";
+    public static final String SERVER_SUB_LEVEL = "dev.ryanhcode.sable.sublevel.ServerSubLevel";
+    public static final String SUB_LEVEL_SERIALIZER =
+        "dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer";
+    private static final String BODY_HANDLE =
+        "dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle";
+    private static final String HEAT_MAP =
+        "dev.ryanhcode.sable.sublevel.plot.heat.SubLevelHeatMapManager";
 
     private static final Sym LEVEL_GET_CHUNK = Sym.of(SableSymbols.TABLE, "levelGetChunk");
     private static final Sym SERVER_LEVEL_GET_BLOCK_STATE =
@@ -88,9 +119,40 @@ public final class SablePatches {
     private static final Sym HOOK_DEFER_VELOCITY_CHANGE =
         Sym.of(SableSymbols.TABLE, "hookDeferVelocityChange");
     private static final Sym HOOK_DEFER_TELEPORT = Sym.of(SableSymbols.TABLE, "hookDeferTeleport");
+    private static final Sym HOOK_LEASE_REGIONS =
+        Sym.of(SableSymbols.TABLE, "hookLeaseLinkedRegions");
+    private static final Sym HOOK_UPDATE_LINKS = Sym.of(SableSymbols.TABLE, "hookUpdateLinks");
+    private static final Sym HOOK_LEASE_MOVED_BLOCKS =
+        Sym.of(SableSymbols.TABLE, "hookLeaseMovedBlocks");
+    private static final Sym HOOK_NEW_PLOT_CHUNK = Sym.of(SableSymbols.TABLE, "hookNewPlotChunk");
+    private static final Sym HOOK_SPLIT_SUB_LEVEL =
+        Sym.of(SableSymbols.TABLE, "hookSplitSubLevel");
+    private static final Sym HOOK_SAVED_LINEAR_VELOCITY =
+        Sym.of(SableSymbols.TABLE, "hookSavedLinearVelocity");
+    private static final Sym HOOK_SAVED_ANGULAR_VELOCITY =
+        Sym.of(SableSymbols.TABLE, "hookSavedAngularVelocity");
+    private static final Sym HOOK_SKIP_REMOVED = Sym.of(SableSymbols.TABLE, "hookSkipRemoved");
     private static final Sym HOOK_DEFER_WAKE_UP = Sym.of(SableSymbols.TABLE, "hookDeferWakeUp");
     private static final Type PIPELINE_BODY =
         Type.getObjectType(SableHooks.PIPELINE_BODY.replace('.', '/'));
+    private static final Sym HOOK_LINEAR_VELOCITY =
+        Sym.of(SableSymbols.TABLE, "hookLinearVelocity");
+    private static final Sym HOOK_ANGULAR_VELOCITY =
+        Sym.of(SableSymbols.TABLE, "hookAngularVelocity");
+    private static final Sym BLOCKS_BETWEEN = Sym.of(SableSymbols.TABLE, "blocksBetween");
+    private static final Sym HOOK_COLLISION_BLOCKS =
+        Sym.of(SableSymbols.TABLE, "hookCollisionBlocks");
+    private static final Sym HOOK_ADD_OBJECT = Sym.of(SableSymbols.TABLE, "hookAddObject");
+    private static final Sym HOOK_REMOVE_OBJECT =
+        Sym.of(SableSymbols.TABLE, "hookRemoveObject");
+    private static final Sym HOOK_CONCURRENT_SET =
+        Sym.of(SableSymbols.TABLE, "hookConcurrentSet");
+    private static final Sym HOOK_SKIP_UNSEEN_CHANGE =
+        Sym.of(SableSymbols.TABLE, "hookSkipUnseenChange");
+    private static final Sym HOOK_HANDLE_ADDED = Sym.of(SableSymbols.TABLE, "hookHandleAdded");
+    private static final Sym HOOK_RECORD_VELOCITIES =
+        Sym.of(SableSymbols.TABLE, "hookRecordVelocities");
+    private static final Type MUTABLE_VECTOR = Type.getObjectType("org/joml/Vector3d");
     private static final Type VECTOR = Type.getObjectType("org/joml/Vector3dc");
     private static final Type QUATERNION = Type.getObjectType("org/joml/Quaterniondc");
 
@@ -270,6 +332,187 @@ public final class SablePatches {
                 HOOK_DEFER_TELEPORT, Expect.exactly(1)))
             .op(PatchOp.guard(MethodQuery.named("wakeUp").args(PIPELINE_BODY),
                 HOOK_DEFER_WAKE_UP, Expect.exactly(1)))
+            .build(),
+
+        // See SableVelocities.
+        ClassPatch.builder(WORKER_VELOCITIES)
+            .mod(MOD_ID, VERSIONS)
+            .target(RAPIER_PIPELINE)
+            .describe("Regions read the velocities that sub-levels had after the last physics "
+                + "tick, without entering the physics engine.")
+            .op(PatchOp.guard(MethodQuery.named("getLinearVelocity")
+                    .args(PIPELINE_BODY, MUTABLE_VECTOR),
+                HOOK_LINEAR_VELOCITY, Expect.exactly(1)))
+            .op(PatchOp.guard(MethodQuery.named("getAngularVelocity")
+                    .args(PIPELINE_BODY, MUTABLE_VECTOR),
+                HOOK_ANGULAR_VELOCITY, Expect.exactly(1)))
+            .build(),
+
+        ClassPatch.builder(SERIALIZE_NATIVE_CALLS)
+            .mod(MOD_ID, VERSIONS)
+            .target(RAPIER_NATIVES)
+            .describe("One thread at a time is in the physics library. Before Sable 2.0 it has no "
+                + "lock of its own, and since then two of its calls can block each other.")
+            .op(SableNativeCalls.OP)
+            .build(),
+
+        // See SableHooks.leaseLinkedRegions and updateLinks. The lock has no other user.
+        ClassPatch.builder(LEASE_REGIONS)
+            .mod(MOD_ID, VERSIONS)
+            .target(SERVER_CONTAINER)
+            .describe("Before sub-levels move and tick, the main thread waits for the regions "
+                + "they are in. Then it joins the regions they are in now.")
+            .op(PatchOp.synchronizeBetween(MethodQuery.named("tick").args(), HOOK_LEASE_REGIONS,
+                HOOK_UPDATE_LINKS, Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.recordVelocities.
+        ClassPatch.builder(RECORD_VELOCITIES)
+            .mod(MOD_ID, VERSIONS)
+            .target(SERVER_CONTAINER)
+            .describe("After the physics tick, the main thread records the velocities of "
+                + "sub-levels for the regions.")
+            .op(PatchOp.callOnReturn(MethodQuery.named("tick").args(), HOOK_RECORD_VELOCITIES,
+                Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.handleAdded.
+        ClassPatch.builder(LEASE_FOR_HANDLES)
+            .mod(MOD_ID, VERSIONS)
+            .target(RAPIER_PIPELINE)
+            .describe("Once a level has a constraint, rope or box, the main thread waits for all "
+                + "of its regions before the physics tick.")
+            .op(PatchOp.callOnEntry(MethodQuery.named("addConstraint"), HOOK_HANDLE_ADDED,
+                Expect.exactly(1)))
+            .op(PatchOp.callOnEntry(MethodQuery.named("addRope"), HOOK_HANDLE_ADDED,
+                Expect.exactly(1)))
+            .op(PatchOp.callOnEntry(MethodQuery.named("addBox"), HOOK_HANDLE_ADDED,
+                Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.addObject.
+        ClassPatch.builder("sable.physics-system.worker-objects")
+            .mod(MOD_ID, VERSIONS)
+            .target(PHYSICS_SYSTEM)
+            .describe("Regions can add and remove ropes, boxes and similar objects while others "
+                + "change blocks.")
+            // Since 2.0.2 also the set of those to wake, which is used under the lock anyway.
+            .op(PatchOp.redirectConstructions(MethodQuery.named("<init>"),
+                List.of("it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet",
+                    "it.unimi.dsi.fastutil.objects.ObjectOpenHashSet"),
+                HOOK_CONCURRENT_SET, Expect.atLeast(1)))
+            .op(PatchOp.guard(MethodQuery.named("addObject"), HOOK_ADD_OBJECT, Expect.exactly(1)))
+            .op(PatchOp.guard(MethodQuery.named("removeObject"), HOOK_REMOVE_OBJECT,
+                Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.leaseMovedBlocks.
+        ClassPatch.builder("sable.assembly-helper.lease-regions")
+            .mod(MOD_ID, VERSIONS)
+            .target(ASSEMBLY_HELPER)
+            .describe("Before blocks move into a sub-level or back, the main thread waits for "
+                + "the regions they are in.")
+            .op(PatchOp.guard(MethodQuery.named("moveBlocks"), HOOK_LEASE_MOVED_BLOCKS,
+                Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.newPlotChunk.
+        ClassPatch.builder("sable.level-plot.main-thread-chunks")
+            .mod(MOD_ID, VERSIONS)
+            .target(LEVEL_PLOT)
+            .describe("When a region places a block at the edge of a plot, the main thread adds "
+                + "the chunk beside it.")
+            .op(PatchOp.redirectModCalls(MethodQuery.named("expandIfNecessary"), LEVEL_PLOT,
+                "newEmptyChunk", HOOK_NEW_PLOT_CHUNK, Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.splitSubLevel.
+        ClassPatch.builder("sable.sub-level.split-of-removed")
+            .mod(MOD_ID, VERSIONS)
+            .target(SERVER_SUB_LEVEL)
+            .describe("A sub-level that loses its last block while Sable splits it does not crash "
+                + "the server.")
+            .op(PatchOp.redirectModCalls(MethodQuery.named("tick"), HEAT_MAP, "tick",
+                HOOK_SPLIT_SUB_LEVEL, Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.savedLinearVelocity.
+        ClassPatch.builder("sable.serializer.save-of-removed")
+            .mod(MOD_ID, VERSIONS)
+            .target(SUB_LEVEL_SERIALIZER)
+            .describe("A save right after a sub-level lost its last block does not fail.")
+            .op(PatchOp.redirectModCalls(MethodQuery.named("serialize"), BODY_HANDLE,
+                "getLinearVelocity", HOOK_SAVED_LINEAR_VELOCITY, Expect.exactly(1)))
+            .op(PatchOp.redirectModCalls(MethodQuery.named("serialize"), BODY_HANDLE,
+                "getAngularVelocity", HOOK_SAVED_ANGULAR_VELOCITY, Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.skipRemoved.
+        ClassPatch.builder("sable.physics-system.skip-removed-sub-levels")
+            .mod(MOD_ID, VERSIONS)
+            .target(PHYSICS_SYSTEM)
+            .describe("Block changes a region hands over do not reach a sub-level that lost its "
+                + "last block meanwhile.")
+            .op(PatchOp.guard(MethodQuery.named("updateMassDataFromBlockChange"),
+                HOOK_SKIP_REMOVED, Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.skipUnseenChange.
+        ClassPatch.builder("sable.rapier-pipeline.skip-unseen-changes")
+            .mod(MOD_ID, VERSIONS)
+            .target(RAPIER_PIPELINE)
+            .describe("Block changes that make no difference to physics, such as most redstone, "
+                + "are not worked out again.")
+            .op(PatchOp.guard(MethodQuery.named("handleBlockChange"), HOOK_SKIP_UNSEEN_CHANGE,
+                Expect.exactly(1)))
+            .build(),
+
+        // See SableHooks.poseBuffer.
+        ClassPatch.builder("sable.rapier-pipeline.worker-pose-buffer")
+            .mod(MOD_ID, VERSIONS)
+            .target(RAPIER_PIPELINE)
+            .describe("Regions that read poses and velocities at once each use a buffer of their "
+                + "own.")
+            .op(SablePoseBuffer.OP)
+            .build(),
+
+        // One memo and one scratch matrix for all levels.
+        ClassPatch.builder("sable.mass-tracker.synchronized-inertia")
+            .mod(MOD_ID, VERSIONS)
+            .target(MASS_TRACKER)
+            .describe("Block inertia is added up one block at a time, since all sub-levels share "
+                + "the matrix it is worked out in.")
+            .op(PatchOp.synchronize(MethodQuery.named("addBlockInertia"), Expect.exactly(1)))
+            .build(),
+
+        ClassPatch.builder("sable.mass-tracker.center-of-mass-memo")
+            .mod(MOD_ID, VERSIONS)
+            .target(CENTER_OF_MASS_MEMO)
+            .describe("The center of mass memo is read and filled under one lock, and computes "
+                + "each block state's shape without reading the world.")
+            .op(PatchOp.synchronize(MethodQuery.named("apply"), Expect.exactly(1)))
+            .op(PatchOp.redirectCalls(MethodQuery.any().includingSynthetic(),
+                List.of(GET_COLLISION_SHAPE), HOOK_MEMO_COLLISION_SHAPE, Expect.exactly(1)))
+            .op(PatchOp.redirectCalls(MethodQuery.any().includingSynthetic(),
+                List.of(IS_COLLISION_SHAPE_FULL_BLOCK), HOOK_MEMO_FULL_BLOCK, Expect.exactly(1)))
+            .build(),
+
+        // A Create contraption adds up its floating blocks when it first ticks, on a worker.
+        ClassPatch.builder("sable.floating-blocks.worker-scratch")
+            .mod(MOD_ID, VERSIONS)
+            .target(FLOATING_BLOCKS)
+            .describe("Regions that work out the lift of floating blocks at once each use a "
+                + "matrix and a vector of their own.")
+            .op(SableFloatingScratch.OP)
+            .build(),
+
+        // Not about threads: without it, a serial server stands still for minutes too.
+        ClassPatch.builder("sable.entity-collision.limit-to-blocks")
+            .mod(MOD_ID, VERSIONS)
+            .target(ENTITY_COLLISION)
+            .describe("An entity on a sub-level that has jumped far away is checked against the "
+                + "sub-level's blocks only, not all the air on the way.")
+            .op(SableCollisionBox.limit(BLOCKS_BETWEEN, HOOK_COLLISION_BLOCKS))
             .build()
     );
 

@@ -110,8 +110,8 @@ The map updates as chunks load and unload. `/tessellate regions` shows it.
 ### Regional TPS
 
 Tessellate measures how long each region takes every tick. When the server is about to go over its
-tick-time target, the most expensive region gets a tick divisor. With a divisor of 4, that region
-runs at 5 TPS while the others stay at 20.
+tick-time target, the most expensive region is slowed, no further than needed. At a rate of 25%,
+that region runs at 5 TPS while the others stay at 20.
 
 Running the whole region on every fourth tick would give the same average rate, but every fourth
 tick would be long:
@@ -163,9 +163,21 @@ in the state they share:
 `/tessellate phases` shows, for each row of that table, how much work was queued, replayed or run
 directly, how much is pending, the main-thread time, failures and the last region it came from.
 
-With `asyncRegionLoops=true`, the default, the main thread does not wait for every region each tick.
-A region that runs long misses its own next tick and nothing else. Packets, commands, chunk loading
-and unloading, entity loading and saves wait only for the regions they touch.
+With `asyncRegionLoops=true`, the default, a slow region does not hold up the server. A region the
+main thread has no use for runs on until it is done and misses its own next ticks. A region with
+players has to stand still for a moment in every server tick, so that the main thread can handle
+those players. If it is not done by then, it stops after the entity, block entity or block it is at
+and goes on from there in the next server tick. Its mobs, redstone and hoppers fall behind together,
+so circuits keep their timing, while its players, whatever they ride and all other regions keep ticking
+at 20 TPS. With more slow regions than worker threads, those with players in them go first.
+
+A single entity or block entity cannot be stopped halfway. One that takes longer than the rest of the
+server tick all by itself still holds up the server.
+
+Packets, chunk loading and unloading, entity loading, entity searches and saves wait only for the
+regions they can affect; commands wait for all of them. Block entities just outside a busy region
+skip that tick with it, and the region starts its next tick once they have had their turn. Between
+two regions that both keep overrunning, that can hold either of them back for up to 20 ticks at a time.
 
 Tessellate does not need C2ME. Vanilla takes a snapshot of an unloading chunk on the main thread and
 writes it to disk on another thread; with C2ME installed, C2ME's workers can also serialize that
@@ -194,9 +206,10 @@ When a region is throttled, everything in it runs slower: mobs move more slowly,
 and hoppers move fewer items. Tessellate cannot tell a lag machine from a busy base and will slow
 either one.
 
-If you would rather have the whole server drop below 20 TPS than slow one area, set
-`regions.adaptiveThrottling = false`. Regions are still tracked and `/tessellate regions` still
-works.
+With `regions.adaptiveThrottling = false` a region is no longer slowed ahead of time, but one that
+cannot finish in time still falls behind. If you would rather have the whole server drop below 20 TPS
+than slow one area, set `regions.asyncRegionLoops = false` as well. Regions are still tracked and
+`/tessellate regions` still works.
 
 ## Configuration
 
@@ -206,15 +219,15 @@ The config file is `config/tessellate-common.toml`.
 | --- | --- | --- |
 | `regions.enabled` | `true` | Region tracking. Off turns the mod off. |
 | `regions.adaptiveThrottling` | `true` | Regional TPS, described above. |
-| `regions.budgetMillis` | `25.0` | Smallest share of the tick kept for regions. |
-| `regions.targetTickMillis` | `45.0` | Tick time the throttle aims for. Raise it to throttle later. |
+| `regions.budgetMillis` | `25.0` | Smallest share of the tick kept for regions. A slow region runs at least this long before it is stopped. |
+| `regions.targetTickMillis` | `45.0` | Tick time the throttle aims for, and by which a slow region has to let the server go on. Raise it to throttle later. |
 | `regions.maxTickDivisor` | `16` | Slowest a region can run (16 is 1.25 TPS). |
 | `regions.minThrottleMillis` | `2.0` | Regions faster than this are never slowed. |
 | `regions.sectionShift` | `2` | Section size as a power of two, in chunks (2 is 4x4 chunks). |
-| `regions.mergeRadius` | `2` | Sections within this many sections of each other join one region. |
+| `regions.mergeRadius` | `2` | Sections within this many sections of each other join one region. At least 7 with `sectionShift` 0 and 4 with 1. |
 | `regions.parallelTicking` | `true` | Tick regions on worker threads. |
 | `regions.workerThreads` | `0` | Worker threads. 0 means the number of processors minus 2. |
-| `regions.asyncRegionLoops` | `true` | Let a region's tick run past the end of the server tick that started it. |
+| `regions.asyncRegionLoops` | `true` | Let a region's tick take longer than one server tick. Off, the whole server waits for the slowest region. |
 | `regions.directWorkerChunkReads` | `true` | Read loaded chunks on workers directly, without other mods' chunk-load hooks. |
 | `regions.parallelNaturalSpawning` | `true` | Run each region's spawn searches on its worker. |
 | `regions.shardEntityStorage` | `true` | Split entity storage by grid cell. Needed for `parallelTicking`. |
@@ -294,8 +307,9 @@ state and its own path-type cache cover the first two; with the third off, entit
 regular collision path. Tessellate also serializes Lithium's world-border listener registration,
 which region block entities can call at the same time.
 
-Some mods are patched from Tessellate's side when there is no upstream fix. Sable 1.0.4 to 2.0.6, on
-Fabric and NeoForge, is patched as its classes load, so that its sub-levels can tick in parallel.
+Some mods are patched from Tessellate's side when there is no upstream fix. Sable 1.0.4 to 2.0.7, on
+Fabric and NeoForge, is patched as its classes load, so that its sub-levels can tick in parallel, and
+Create 6.0.10 on NeoForge, so that its machines and networks can.
 Jade, Lithostitched, Simple Voice Chat and Hunger Strike have small mixin fixes for the releases
 they were checked against.
 `/tessellate compat` lists each patch and whether it applied. See
@@ -327,7 +341,11 @@ Failure reports from servers can be queried through a read-only MCP server; see
   tick in parallel with each other.
 - With C2ME 0.4.0-alpha.0.120 installed, the benchmarks, save and unload, restart and shutdown tests
   pass. Its natural spawning GameTest fails in both serial and parallel mode, so it is not counted.
-- The benchmark numbers come from one machine and one synthetic setup.
+- The benchmark numbers come from one machine and one synthetic setup. For a load closer to a real
+  server, run `./gradlew :neoforge:runBenchmark`: players in villages, crowded farms and storage
+  rooms, and one who explores. It needs an accepted `run/benchmark/eula.txt` and a new world, so
+  delete `run/benchmark/world` between runs. To compare two runs, set the same `level-seed` in
+  `run/benchmark/server.properties`.
 
 ## Building
 

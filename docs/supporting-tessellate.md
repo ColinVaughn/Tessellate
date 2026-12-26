@@ -18,12 +18,31 @@ scheduled ticks and block events on a worker thread. For your code this means:
 - Regions keep running while the main thread works. With `regions.asyncRegionLoops = true`, the
   default, a region can be in the middle of its tick while the main thread runs server-tick
   events, packet handlers, commands and `server.execute` tasks. Tessellate pauses the owning region
-  for vanilla `setBlock` and `getBlockEntity` calls and for a player's packets in their own area.
+  for vanilla `setBlock` and `getBlockEntity` calls, for entity searches in a box
+  (`getEntities`, `getEntitiesOfClass`) and for a player's packets in their own area. The entities a
+  search returns are safe to use until the current main-thread task returns.
   Other main-thread code that reads or writes the world has to wait for the region first, with
   [`leaseRegion`](#main-thread-code-touching-the-world).
+- A slow region can spread one tick over several server ticks. It only stops between two entities,
+  block entities, scheduled ticks, block events or chunks, never inside one, so main-thread code sees
+  each of them before or after its tick. But some of the region may have ticked when the rest has not.
+  Players, and whatever they ride, tick in every server tick.
+- On a worker, `level.getGameTime()` is the time at which the region's current tick began, so it is
+  the same for everything in that tick. It can be behind the main thread's, and go up by more than 1
+  from one tick of the region to the next. Compare it instead of adding up ticks.
+- The delay of a scheduled tick counts the ticks of its region, as repeaters, pistons and hoppers there
+  do. In a region that needs two server ticks for each of its own, `level.scheduleTick(pos, block, 10)`
+  runs after 20 server ticks.
 
 Positions that no region owns, in chunks that are loaded but not entity-ticking, belong to the main
-thread.
+thread. Block entities there skip the tick while a region near them is still running. Blocks moved
+by a piston are the exception: they keep moving, but push no entities until the region is done.
+
+Do not count on a block entity ticking in every game tick. A throttled region ticks each of its block
+entities only in some ticks, not always at the same interval, and one that overruns skips ticks, so
+`if (level.getGameTime() % 80 == 0)` may never be true. Store the time of the last run and compare
+with that instead. Vanilla beacons, conduits, daylight detectors, trial spawners and vaults are
+patched to take a missed turn at their next tick.
 
 ## Which call do I need?
 
@@ -43,7 +62,7 @@ All calls are static methods on `org.texboobcat.tessellate.api.TessellateApi`.
 | --- | --- |
 | `ownsCurrentRegion(level, pos)` / `(level, chunkPos)` / `(entity)` / `(level, center, radiusBlocks)` | `true` if the current call may touch that position (or every chunk in the radius). On the main thread outside a region scope it is `false` while Tessellate manages the level. |
 | `requireCurrentRegion(level, pos)` | throws unless owned; on the main thread it leases instead and passes |
-| `leaseRegion(level, pos, radiusBlocks)` | main thread only: waits until no region is ticking that area. Lasts until the current main-thread task returns. |
+| `leaseRegion(level, pos, radiusBlocks)` | main thread only: waits until no region is ticking that area. A slow region stops for this and finishes its tick later. Lasts until the current main-thread task returns. |
 | `executeOnRegion(level, pos, work)` | inline if owned, otherwise queued for the owner's next tick (no latency bound; FIFO per region; unowned positions run on the main thread) |
 | `executeOnMainThread(work)` | always queued, runs after the calling region's tick; does not wait for other regions |
 | `executeOnMainThread(level, pos, work)` | as above, and leases `pos` before running |
@@ -101,7 +120,8 @@ MyMachine machine = (MyMachine) level.getBlockEntity(machinePos);
 machine.applyPendingUpgrades();
 ```
 
-The lease only waits for the regions that own that area; others keep running. A lease ends when
+The lease only waits for the regions that own that area; others keep running. It does not wait for a
+slow region's whole tick: the region stops after the entity or block entity it is at. A lease ends when
 the current main-thread task returns, so lease again in the next event instead of caching it.
 `leaseRegion` throws on a worker or any thread other than the server thread. For one entity, use
 `executeOnEntity` instead: an entity just over a region border is still ticked by the neighbouring
@@ -116,7 +136,9 @@ idle and holds them until it finishes, so keep it to rare events such as a reloa
 ### Entities found by UUID
 
 `level.getEntity(uuid)` is safe to call from a worker, but the entity it returns may belong to
-another region. Read nothing you rely on from it and do not mutate it directly; hand the action to
+another region. For a box that reaches into another region, the main thread waits for that region
+and makes the list, and the worker waits for both, so keep the box small.
+Read nothing you rely on from such an entity and do not mutate it directly; hand the action to
 whichever region owns it with `executeOnEntity`. It runs inline when you already own the entity,
 follows it if it crosses into another region before the work runs, and skips it if it was removed:
 
@@ -150,19 +172,23 @@ or send them through `executeOnMainThread`. `setDirty()` alone is safe.
 
 ### Scheduled ticks
 
-`level.scheduleTick(pos, ...)` for a position in another region forces a serial fallback
-(`scheduled_tick_cross_region`). Schedule inside your own region, or schedule from the owner:
+`level.scheduleTick(pos, ...)` works for a position in another region: the tick is scheduled from the
+main thread once your region has finished its own, and keeps its full delay. Until then
+`hasScheduledTick` does not see it.
 
-```java
-TessellateApi.executeOnRegion(level, otherPos, () -> level.scheduleTick(otherPos, block, delay));
-```
+`hasScheduledTick` and `willTickThisTick` for a position outside your region, and `count()`, wait for
+the main thread. Avoid them in code that runs often.
 
 ### Chunks on workers
 
-Never load or generate chunks from a region tick. A worker that asks for an unloaded chunk
-forces a serial fallback (`unloaded_chunk`). Read with
-`level.getChunkSource().getChunkNow(x, z)` (returns `null` if not loaded) and skip or defer the work
-if it is not there. Ownership does not imply the chunk is loaded.
+Avoid loading or generating chunks from a region tick. A worker that asks for an unloaded chunk waits
+until the main thread has loaded it, which holds up the main thread as it would without Tessellate.
+Read with `level.getChunkSource().getChunkNow(x, z)` (returns `null` if not loaded) and skip or defer
+the work if it is not there. Ownership does not imply the chunk is loaded.
+
+Do not hold a lock of your own while you read blocks that may not be loaded. If the main thread or
+another region needs that lock before the chunk is there, the worker gives up and the server falls
+back to serial ticking (`unloaded_chunk`).
 
 Mods that keep chunks outside the vanilla chunk map, such as sub-level, ship or contraption plots,
 can hand them to workers with `registerWorkerChunkResolver`. When a worker reads a chunk the chunk
@@ -317,9 +343,9 @@ session and logs the suspected mod and frame. The reason code tells you what hap
 | code | cause | fix |
 | --- | --- | --- |
 | `worker_exception` | an exception escaped a region tick | the logged stack trace; usually unsynchronized shared state |
-| `unloaded_chunk` | a region tick asked for a chunk that is not loaded | read with `getChunkNow` and skip when `null` |
-| `scheduled_tick_cross_region` | a region scheduled a tick in another region | schedule through `executeOnRegion` |
-| `scheduled_tick_global_count` | a region asked for the level-wide scheduled-tick count | avoid it on workers, or ask on the main thread |
+| `unloaded_chunk` | a region tick asked for a chunk that is not loaded while it held a lock that the main thread needed | read before you take the lock, or with `getChunkNow` and skip when `null` |
+| `scheduled_tick_cross_region` | a region asked for a scheduled tick outside it while it held a lock that the main thread needed | ask before you take the lock |
+| `scheduled_tick_global_count` | the same, for the level-wide scheduled-tick count | the same, or ask on the main thread |
 | `unknown_safety_check` | another ownership check failed | the logged frame names the call |
 
 Parallel natural spawning has its own fallback with the same codes; `/tessellate compat` shows both.

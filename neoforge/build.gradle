@@ -26,9 +26,20 @@ loom {
             runDir '../run'
             property 'neoforge.enabledGameTestNamespaces', modId
         }
+        benchmark {
+            server()
+            runDir '../run/benchmark'
+            property 'tessellate.benchmark', 'true'
+            ['warmup', 'seconds', 'animals', 'jfr'].each { name ->
+                if (project.hasProperty("benchmark.${name}")) {
+                    property "tessellate.benchmark.${name}", project.property("benchmark.${name}")
+                }
+            }
+        }
         gameTestServer {
             server()
             runDir '../run/gametest'
+            vmArg testProcessors
             property 'neoforge.enableGameTest', 'true'
             property 'neoforge.gameTestServer', 'true'
             property 'neoforge.enabledGameTestNamespaces', "${modId},minecraft"

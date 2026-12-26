@@ -3,6 +3,7 @@ package org.texboobcat.tessellate.region;
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.AbstractObjectCollection;
@@ -24,6 +25,8 @@ import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.guard.Ownership;
 import org.texboobcat.tessellate.mixin.accessor.EntitySectionStorageAccessor;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -86,15 +89,29 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCellAndNeighbours(this.cellOfSection(sectionKey));
+            SectionLeases.leaseWithinReach(bound, this.cellOfSection(sectionKey));
         }
     }
 
+    // For saving a chunk or changing its status. Neither edits a section, and removing one takes
+    // its own lease.
     public void leaseChunk(long chunkPos) {
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCellAndNeighbours(this.cellOfChunk(chunkPos));
+            SectionLeases.leaseNeighbours(bound, this.cellOfChunk(chunkPos));
+        }
+    }
+
+    /**
+     * Main thread: entities in the chunk no longer tick. Usually the chunk map says so too, but a
+     * mod can keep chunks of its own that only the entity manager is told about.
+     */
+    public void chunkStoppedTicking(long chunkPos) {
+        LevelRegionIndex bound = this.index;
+        if (bound != null && Config.regionsEnabled
+            && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
+            bound.onChunkStatusChange(chunkPos, false);
         }
     }
 
@@ -203,7 +220,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         LevelRegionIndex bound = this.index;
         if (bound != null && Config.asyncRegionLoops
             && org.texboobcat.tessellate.guard.RegionThreadContext.onMainThread()) {
-            bound.leaseCellAndNeighbours(cell);
+            SectionLeases.leaseWithinReach(bound, cell);
         }
         if (!Config.assertShardOwnership) {
             return;
@@ -277,15 +294,21 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
     @Override
     public void forEachAccessibleNonEmptySection(AABB boundingBox,
                                                  AbortableIterationConsumer<EntitySection<T>> consumer) {
-        Long2ObjectMap<EntitySectionStorage<T>> current = this.shards;
-        if (current.isEmpty()) {
-            return;
-        }
-
         int minCellX = RegionShardBounds.minCell(boundingBox.minX, this.sectionShift);
         int maxCellX = RegionShardBounds.maxCell(boundingBox.maxX, this.sectionShift);
         int minCellZ = RegionShardBounds.minCell(boundingBox.minZ, this.sectionShift);
         int maxCellZ = RegionShardBounds.maxCell(boundingBox.maxZ, this.sectionShift);
+        SectionLeases.lease(this.index, minCellX, maxCellX, minCellZ, maxCellZ);
+        // Read after the lease: a region finishing its tick can still have added a shard.
+        Long2ObjectMap<EntitySectionStorage<T>> current = this.shards;
+        if (current.isEmpty()) {
+            return;
+        }
+        SectionLeases.Access access = this.access(current, minCellX, maxCellX, minCellZ, maxCellZ);
+        if (access == SectionLeases.Access.SHARED && this.searchCopies(boundingBox, consumer)) {
+            return;
+        }
+        boolean allOwn = access == SectionLeases.Access.OWN;
 
         // The overwhelmingly common case is a single entity's collision box, which lands inside one
         // cell. Handle it without allocating the abort tracker, since this is the hottest read path
@@ -293,12 +316,13 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         if (minCellX == maxCellX && minCellZ == maxCellZ) {
             EntitySectionStorage<T> shard = current.get(RegionSectionPos.pack(minCellX, minCellZ));
             if (shard != null) {
-                shard.forEachAccessibleNonEmptySection(boundingBox, consumer);
+                shard.forEachAccessibleNonEmptySection(boundingBox,
+                    allOwn ? consumer : this.ofCopies(consumer));
             }
             return;
         }
 
-        AbortTracker<T> tracker = new AbortTracker<>(consumer);
+        AbortTracker<T> tracker = new AbortTracker<>(consumer, allOwn);
         long cellsInBox = (long) (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
         // Sorting the shard keys costs about as much as probing ten to fifteen cells per shard, so
         // only a box far wider than the loaded world (a selector with a huge dx/dz) switches to
@@ -310,6 +334,98 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
             visitCellRange(current, boundingBox, minCellX, maxCellX, minCellZ, maxCellZ,
                 tracker);
         }
+    }
+
+    // What this thread may do with the sections in these cells, all in all. See SectionLeases.
+    private SectionLeases.Access access(Long2ObjectMap<EntitySectionStorage<T>> current,
+                             int minCellX, int maxCellX, int minCellZ, int maxCellZ) {
+        LevelRegionIndex bound = this.index;
+        Region own = bound != null && RegionWorkers.isWorkerThread()
+            ? org.texboobcat.tessellate.guard.RegionThreadContext.current() : null;
+        if (own == null) {
+            return SectionLeases.Access.OWN;
+        }
+        long cellsInBox = (maxCellX - minCellX + 1L) * (maxCellZ - minCellZ + 1L);
+        return cellsInBox > current.size()
+            ? accessToShards(current, bound.regionizer(), own, minCellX, maxCellX,
+                minCellZ, maxCellZ)
+            : accessToCells(current, bound.regionizer(), own, minCellX, maxCellX,
+                minCellZ, maxCellZ);
+    }
+
+    private SectionLeases.Access accessToShards(Long2ObjectMap<EntitySectionStorage<T>> current,
+                                                Regionizer regions, Region own,
+                                                int minCellX, int maxCellX,
+                                                int minCellZ, int maxCellZ) {
+        int reach = SectionLeases.reach(this.sectionShift);
+        SectionLeases.Access all = SectionLeases.Access.OWN;
+        LongIterator cells = current.keySet().iterator();
+        while (all != SectionLeases.Access.SHARED && cells.hasNext()) {
+            long cell = cells.nextLong();
+            if (RegionSectionPos.isWithin(cell, minCellX, maxCellX, minCellZ, maxCellZ)) {
+                all = all.and(SectionLeases.access(regions, own, cell, reach));
+            }
+        }
+        return all;
+    }
+
+    private SectionLeases.Access accessToCells(Long2ObjectMap<EntitySectionStorage<T>> current,
+                                               Regionizer regions, Region own,
+                                               int minCellX, int maxCellX,
+                                               int minCellZ, int maxCellZ) {
+        int reach = SectionLeases.reach(this.sectionShift);
+        SectionLeases.Access all = SectionLeases.Access.OWN;
+        for (int x = minCellX; x <= maxCellX; x++) {
+            for (int z = minCellZ; z <= maxCellZ; z++) {
+                long cell = RegionSectionPos.pack(x, z);
+                if (current.containsKey(cell)) {
+                    all = all.and(SectionLeases.access(regions, own, cell, reach));
+                    if (all == SectionLeases.Access.SHARED) {
+                        return all;
+                    }
+                }
+            }
+        }
+        return all;
+    }
+
+    // On the worker of a region.
+    private boolean isOwn(long cell) {
+        return SectionLeases.access(this.index.regionizer(),
+            org.texboobcat.tessellate.guard.RegionThreadContext.current(), cell,
+            SectionLeases.reach(this.sectionShift)) == SectionLeases.Access.OWN;
+    }
+
+    private AbortableIterationConsumer<EntitySection<T>> ofCopies(
+            AbortableIterationConsumer<EntitySection<T>> consumer) {
+        return section -> consumer.accept(this.copyOf(section));
+    }
+
+    private EntitySection<T> copyOf(EntitySection<T> section) {
+        EntitySection<T> copy = new EntitySection<>(this.entityClass, section.getStatus());
+        section.getEntities().forEach(copy::add);
+        return copy;
+    }
+
+    // Copies of the sections, which the main thread makes. False if it cannot.
+    private boolean searchCopies(AABB box, AbortableIterationConsumer<EntitySection<T>> consumer) {
+        List<EntitySection<T>> copies = MainThreadCalls.ask(() -> {
+            List<EntitySection<T>> found = new ArrayList<>();
+            this.forEachAccessibleNonEmptySection(box, section -> {
+                found.add(this.copyOf(section));
+                return AbortableIterationConsumer.Continuation.CONTINUE;
+            });
+            return found;
+        });
+        if (copies == null) {
+            return false;
+        }
+        for (EntitySection<T> copy : copies) {
+            if (consumer.accept(copy).shouldAbort()) {
+                break;
+            }
+        }
+        return true;
     }
 
     private void visitCellRange(Long2ObjectMap<EntitySectionStorage<T>> current,
@@ -331,9 +447,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         long[] cells = current.keySet().toLongArray();
         int count = 0;
         for (long cell : cells) {
-            int x = RegionSectionPos.x(cell);
-            int z = RegionSectionPos.z(cell);
-            if (x >= minCellX && x <= maxCellX && z >= minCellZ && z <= maxCellZ) {
+            if (RegionSectionPos.isWithin(cell, minCellX, maxCellX, minCellZ, maxCellZ)) {
                 cells[count++] = cell;
             }
         }
@@ -367,7 +481,9 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
             boundingBox.maxY,
             Math.min(boundingBox.maxZ,
                 RegionShardBounds.maxQueryBlock(cellZ, this.sectionShift)));
-        shard.forEachAccessibleNonEmptySection(shardBox, tracker);
+        shard.forEachAccessibleNonEmptySection(shardBox,
+            tracker.allOwn || this.isOwn(RegionSectionPos.pack(cellX, cellZ))
+                ? tracker : this.ofCopies(tracker));
         return tracker.aborted;
     }
 
@@ -379,10 +495,13 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         implements AbortableIterationConsumer<EntitySection<T>> {
 
         private final AbortableIterationConsumer<EntitySection<T>> delegate;
+        // Whether this thread may do anything with all the sections in the box.
+        final boolean allOwn;
         boolean aborted;
 
-        AbortTracker(AbortableIterationConsumer<EntitySection<T>> delegate) {
+        AbortTracker(AbortableIterationConsumer<EntitySection<T>> delegate, boolean allOwn) {
             this.delegate = delegate;
+            this.allOwn = allOwn;
         }
 
         @Override

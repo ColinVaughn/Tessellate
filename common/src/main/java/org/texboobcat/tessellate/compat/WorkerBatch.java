@@ -83,7 +83,7 @@ public final class WorkerBatch {
         if (!INSTALLED.compareAndSet(false, true)) {
             return;
         }
-        RegionWorkers.onTaskEnd(INSTANCE::flush);
+        RegionWorkers.onFlush(INSTANCE::flush);
         RegionWorkers.onMainThreadWait(INSTANCE::beginRegionWait, INSTANCE::endRegionWait);
     }
 
@@ -94,6 +94,20 @@ public final class WorkerBatch {
      */
     public static boolean defer(Object lock, Runnable call) {
         return INSTANCE.add(lock, call);
+    }
+
+    /**
+     * On a worker, runs {@code call} now under {@code lock}, like a batch of its own. Returns false
+     * without running it if this is no worker, if it is already running its batch, or if a thread
+     * ahead may be waiting for this worker's region; the caller must then make the call itself.
+     */
+    public static boolean runUnder(Object lock, Runnable call) {
+        return INSTANCE.under(lock, call);
+    }
+
+    /** Whether this thread is running its batch now, so that a thread going ahead waits for it. */
+    public static boolean isRunning() {
+        return INSTANCE.buffers.get().running;
     }
 
     /**
@@ -413,6 +427,26 @@ public final class WorkerBatch {
         buffer.add(lock, call);
         if (buffer.size == CAPACITY) {
             buffer.run();
+        }
+        return true;
+    }
+
+    boolean under(Object lock, Runnable call) {
+        if (!this.batching.getAsBoolean()) {
+            return false;
+        }
+        Buffer buffer = this.buffers.get();
+        if (buffer.running || !this.enter()) {
+            return false;
+        }
+        buffer.running = true;
+        try {
+            synchronized (lock) {
+                call.run();
+            }
+        } finally {
+            buffer.running = false;
+            this.acquiring.decrementAndGet();
         }
         return true;
     }

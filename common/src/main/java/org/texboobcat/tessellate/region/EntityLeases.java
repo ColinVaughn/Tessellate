@@ -18,8 +18,8 @@ public final class EntityLeases {
     /**
      * Main thread only: waits until no region can be ticking {@code entity}. A region keeps
      * ticking an entity that has stepped into the unowned buffer cell beside it until its section
-     * change replays, so leasing only the owner of the entity's cell is not enough: wait for the
-     * owners of the neighbouring cells too. Once the position read after a lease falls in an
+     * change replays, so leasing only the owner of the entity's cell is not enough: wait for every
+     * region whose worker can reach the cell. Once the position read after a lease falls in an
      * already-leased cell, the entity cannot move until the current main-thread task returns.
      *
      * @throws IllegalStateException if called from any thread but the server's main thread: a
@@ -40,7 +40,7 @@ public final class EntityLeases {
             if (cell == leased) {
                 return;
             }
-            index.leaseCellAndNeighbours(cell);
+            SectionLeases.leaseWithinReach(index, cell);
             leased = cell;
         }
     }

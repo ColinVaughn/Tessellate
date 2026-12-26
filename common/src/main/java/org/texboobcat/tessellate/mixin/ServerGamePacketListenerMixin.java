@@ -25,7 +25,7 @@ public abstract class ServerGamePacketListenerMixin {
         }
         LevelRegionIndex index = RegionTracker.index(this.player.serverLevel());
         if (index != null) {
-            index.leaseChunk(this.player.chunkPosition().toLong());
+            index.leasePlayer(this.player);
         }
     }
 }

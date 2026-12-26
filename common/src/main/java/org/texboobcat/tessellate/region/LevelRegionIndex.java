@@ -2,15 +2,14 @@ package org.texboobcat.tessellate.region;
 
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
@@ -23,12 +22,12 @@ import org.texboobcat.tessellate.guard.RegionThreadContext;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
 
 // Status changes arrive incrementally from ChunkMapMixin. The periodic full verify is only a
 // self-heal for missed transitions; it reads vanilla's entity-visibility map rather than ticket
@@ -39,10 +38,13 @@ public final class LevelRegionIndex implements RegionizerListener {
     public interface RegionalLevelAccess {
         void tessellate$leasePos(BlockPos pos);
         void tessellate$runVanillaBlockEntityPass();
-        Map<Integer, List<TickingBlockEntity>> tessellate$prepareRegionalBlockEntities(
+        Int2ObjectMap<List<TickingBlockEntity>> tessellate$prepareRegionalBlockEntities(
             LevelRegionIndex index);
-        void tessellate$tickRegionalBlockEntities(@Nullable Region region,
-                                               List<TickingBlockEntity> tickers);
+        // Adds the block entities registered since tessellate$prepareRegionalBlockEntities.
+        void tessellate$addNewBlockEntities(LevelRegionIndex index,
+                                            Int2ObjectMap<List<TickingBlockEntity>> tickers);
+        // Returns true once every ticker had its turn; see WorkCursor.advance.
+        boolean tessellate$tickRegionalBlockEntities(WorkCursor<TickingBlockEntity> tickers);
         void tessellate$finishRegionalBlockEntities();
     }
 
@@ -52,26 +54,29 @@ public final class LevelRegionIndex implements RegionizerListener {
         RegionalChunkWork tessellate$regionalChunkWork();
         @Nullable ChunkAccess tessellate$getChunkForWorker(int x, int z, ChunkStatus status,
                                                            boolean load);
+        /** Marks the chunk, also if it is in memory only until it is unloaded. */
+        void tessellate$markUnsaved(int x, int z);
         /** An always-empty chunk of this level, for worker reads of positions with no chunk. */
         net.minecraft.world.level.chunk.EmptyLevelChunk tessellate$emptyChunk();
     }
 
+    // tickRegion makes the step that ticks a region's chunks. It returns true once it is done, and
+    // otherwise goes on where it stopped when run again.
     public record RegionalChunkWork(
-        Consumer<RegionRun> tickRegion,
+        Function<RegionRun, BooleanSupplier> tickRegion,
         Runnable tickUnowned,
         Consumer<Region> finishRegion,
         Runnable finishGlobal) {
     }
 
     // Values a surviving task must not reread from next tick's mutable region state.
-    public record RegionRun(Region region, int divisor, int slice) {
+    public record RegionRun(Region region, double share, int slice, int sliceWidth) {
         public boolean includes(int key) {
-            return this.slice < 0 || Math.floorMod(key, this.divisor) == this.slice;
+            return Region.isInSlice(key, this.slice, this.sliceWidth);
         }
     }
 
     private static final Logger LOGGER = LogUtils.getLogger();
-
     private final ServerLevel level;
     private final String levelKey;
     private final Regionizer regionizer;
@@ -101,40 +106,41 @@ public final class LevelRegionIndex implements RegionizerListener {
     private long discrepancies;
     private long entityDiscrepancies;
     private long lastEntityTickNanos;
-    private long lastBlockEntityGroupNanos;
-    private int orphanBlockEntityCount;
     private int lastParallelRegions;
     private int lastSkippedRegions;
     private int lastThrottledRegions;
+    private int lastUnfinishedRegions;
+    // Only the main thread writes it.
+    private volatile int linkTick;
     private long serverTick;
     private long topologyVersion;
-    private final List<ScheduledDrain> scheduledDrains = new ArrayList<>(2);
+    private final List<RegionTickWork.ScheduledDrain> scheduledDrains = new ArrayList<>(2);
     private final RegionalBlockEvents blockEvents;
-    private Runnable blockEventDrain;
+    private final RegionalBlockEntities blockEntities;
+    private final UnownedTickers unownedTickers;
+    private final RegionTurns turns;
+    private BooleanSupplier blockEventDrain;
     private boolean fullRegionTickExecuted;
     private static final ThreadLocal<Boolean> UNOWNED_TICK_PASS = new ThreadLocal<>();
-    private final java.util.Set<String> unplaceableTickerTypes = new java.util.HashSet<>();
     // Regions touched by queued topology changes are not dispatched before the change applies.
     private final it.unimi.dsi.fastutil.ints.IntOpenHashSet topologyBlocked =
         new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
 
-    private record ScheduledDrain(IntConsumer body, int fullBudget) {
-    }
-
-    private record Claimed(RegionRun run, RegionTickState state) {
-    }
-
-    private record Claims(List<Claimed> regions, int skipped, int throttled) {
-    }
-
-    // Identity-keyed; see positionOf. Bounded by the number of live tickers.
-    private final Reference2ObjectMap<TickingBlockEntity, BlockPos> tickerPositions =
-        new Reference2ObjectOpenHashMap<>();
-
     public LevelRegionIndex(ServerLevel level) {
         this.level = level;
         this.levelKey = level.dimension().location().toString();
-        this.regionizer = new Regionizer(Config.sectionShift, Config.mergeRadius, this);
+        int mergeRadius = SectionLeases.mergeRadius(Config.mergeRadius, Config.sectionShift);
+        if (mergeRadius != Config.mergeRadius) {
+            LOGGER.info("[{}] using mergeRadius {} instead of {}: with sectionShift {} regions "
+                    + "would be closer together than a conduit reaches",
+                this.levelKey, mergeRadius, Config.mergeRadius, Config.sectionShift);
+        }
+        this.regionizer = new Regionizer(Config.sectionShift, mergeRadius, this);
+        this.blockEntities = new RegionalBlockEntities(this.levelKey, this.regionizer, this.states,
+            this.orphans);
+        this.unownedTickers = new UnownedTickers(this);
+        this.turns = new RegionTurns(this,
+            region -> this.states.computeIfAbsent(region.id(), RegionTickState::new));
         this.blockEvents = new RegionalBlockEvents(level, this);
     }
 
@@ -156,6 +162,10 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     public RegionalBlockEvents blockEvents() {
         return this.blockEvents;
+    }
+
+    public RegionalBlockEntities blockEntities() {
+        return this.blockEntities;
     }
 
     public int tickingChunkCount() {
@@ -200,6 +210,7 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     public void onEntityStopTicking(Entity entity) {
+        CarriedEntities.forget(entity);
         RegionTickState owner = findOwner(entity);
         if (owner != null) {
             owner.removeEntity(entity);
@@ -297,11 +308,12 @@ public final class LevelRegionIndex implements RegionizerListener {
             && RegionWorkers.isRunning();
     }
 
-    public void captureScheduledDrain(IntConsumer body, int fullBudget) {
-        this.scheduledDrains.add(new ScheduledDrain(body, fullBudget));
+    // Both return whether they got to the end of their queue.
+    public void captureScheduledDrain(IntPredicate body, int fullBudget) {
+        this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
     }
 
-    public void captureBlockEventDrain(Runnable body) {
+    public void captureBlockEventDrain(BooleanSupplier body) {
         this.blockEventDrain = body;
     }
 
@@ -319,27 +331,30 @@ public final class LevelRegionIndex implements RegionizerListener {
     private void tickFullRegions(Consumer<Entity> entityConsumer, boolean tickEntityPhase) {
         this.fullRegionTickExecuted = true;
         long start = System.nanoTime();
-
         RegionalLevelAccess levelAccess = (RegionalLevelAccess) this.level;
         RegionalChunkAccess chunkAccess = (RegionalChunkAccess) this.level.getChunkSource();
         RegionalChunkWork chunkWork = chunkAccess.tessellate$regionalChunkWork();
-        Map<Integer, List<TickingBlockEntity>> blockEntities = tickEntityPhase
+        Int2ObjectMap<List<TickingBlockEntity>> blockEntities = tickEntityPhase
             ? levelAccess.tessellate$prepareRegionalBlockEntities(this)
-            : Map.of();
-        List<ScheduledDrain> drains = List.copyOf(this.scheduledDrains);
-        Runnable eventDrain = this.blockEventDrain;
+            : Int2ObjectMaps.emptyMap();
+        RegionTickWork work = new RegionTickWork(this.level.getGameTime(),
+            List.copyOf(this.scheduledDrains), chunkWork, this.blockEventDrain, blockEntities,
+            entityConsumer, tickEntityPhase, levelAccess);
 
         List<Region> regions = new ArrayList<>(this.regionizer.regions());
         if (Config.asyncRegionLoops) {
-            tickFullRegionsAsync(regions, drains, blockEntities, entityConsumer, tickEntityPhase,
-                levelAccess, chunkWork, eventDrain);
+            tickFullRegionsAsync(regions, work);
             finishFullRegionTick(start);
             return;
         }
         RegionWorkers.awaitAsyncTasks();
 
-        List<Runnable> tasks = prepareFullRegionTasks(regions, drains, blockEntities,
-            entityConsumer, tickEntityPhase, levelAccess, chunkWork, eventDrain);
+        List<Runnable> tasks = this.turns.barrierTasks(regions, work);
+        this.lastThrottledRegions = (int) regions.stream()
+            .filter(region -> region.tickDivisor() > 1).count();
+        this.lastParallelRegions = tasks.size();
+        this.lastSkippedRegions = 0;
+        this.lastUnfinishedRegions = 0;
 
         List<Entity> orphanSnapshot = tickEntityPhase && this.orphans.entityCount() > 0
             ? this.orphans.snapshot()
@@ -347,12 +362,15 @@ public final class LevelRegionIndex implements RegionizerListener {
 
         RegionWorkers.runAllAndWait(tasks);
 
-        tickUnownedRegionWork(drains, chunkWork, eventDrain);
+        tickUnownedRegionWork(work);
         // Custom spawners are main-thread work. The chunk batch leases their player regions
         // before running them, so prior slow regions do not require a global barrier.
         chunkWork.finishGlobal().run();
-        finishUnownedEntityPhase(orphanSnapshot, blockEntities, entityConsumer, tickEntityPhase,
-            levelAccess);
+        if (tickEntityPhase) {
+            tickOrphanEntities(orphanSnapshot, entityConsumer);
+            this.orphans.clearSnapshot();
+            tickUnownedBlockEntities(work, work.tickersOf(-1));
+        }
 
         this.drainDeferredCallbacks();
         DeferredMainThreadWork.drain();
@@ -365,51 +383,24 @@ public final class LevelRegionIndex implements RegionizerListener {
         finishFullRegionTick(start);
     }
 
-    private List<Runnable> prepareFullRegionTasks(List<Region> regions,
-            List<ScheduledDrain> drains, Map<Integer, List<TickingBlockEntity>> blockEntities,
-            Consumer<Entity> entityConsumer, boolean tickEntityPhase,
-            RegionalLevelAccess levelAccess, RegionalChunkWork chunkWork, Runnable eventDrain) {
-        List<Runnable> tasks = new ArrayList<>(regions.size());
-        int throttled = 0;
-        for (Region region : regions) {
-            RegionTickState state = this.states.computeIfAbsent(region.id(), RegionTickState::new);
-            if (region.tickDivisor() > 1) {
-                throttled++;
-            }
-            if (tickEntityPhase && state.entityCount() > 0) {
-                state.snapshot();
-            }
-            RegionRun run = runFor(region);
-            tasks.add(() -> tickFullRegion(run, state, drains,
-                blockEntities.getOrDefault(region.id(), List.of()), entityConsumer,
-                tickEntityPhase, levelAccess, chunkWork, eventDrain));
-        }
-        this.lastThrottledRegions = throttled;
-        this.lastParallelRegions = tasks.size();
-        this.lastSkippedRegions = 0;
-        return tasks;
-    }
-
-    private void tickUnownedRegionWork(List<ScheduledDrain> drains, RegionalChunkWork chunkWork,
-                                       Runnable eventDrain) {
+    private void tickUnownedRegionWork(RegionTickWork work) {
         drainRegionWork(null);
-        runUnownedScheduledDrains(drains);
-        chunkWork.tickUnowned().run();
-        if (eventDrain != null) {
-            eventDrain.run();
+        RegionWorkers.tickingBlocks(true);
+        try {
+            runUnownedScheduledDrains(work.drains());
+            work.chunks().tickUnowned().run();
+            if (work.blockEvents() != null) {
+                work.blockEvents().getAsBoolean();
+            }
+        } finally {
+            RegionWorkers.tickingBlocks(false);
         }
     }
 
-    private void finishUnownedEntityPhase(List<Entity> orphanSnapshot,
-            Map<Integer, List<TickingBlockEntity>> blockEntities, Consumer<Entity> entityConsumer,
-            boolean tickEntityPhase, RegionalLevelAccess levelAccess) {
-        if (!tickEntityPhase) {
-            return;
-        }
-        tickOrphanEntities(orphanSnapshot, entityConsumer);
-        this.orphans.clearSnapshot();
-        levelAccess.tessellate$tickRegionalBlockEntities(null,
-            blockEntities.getOrDefault(-1, List.of()));
+    // On the main thread, which always gets to the end.
+    private static void tickUnownedBlockEntities(RegionTickWork work,
+                                                 List<TickingBlockEntity> tickers) {
+        work.level().tessellate$tickRegionalBlockEntities(new WorkCursor<>(tickers));
     }
 
     private void finishFullRegionTick(long start) {
@@ -472,185 +463,66 @@ public final class LevelRegionIndex implements RegionizerListener {
         this.regionWork.add(pos, work);
     }
 
-    private void drainRegionWork(@Nullable Region region) {
+    void drainRegionWork(@Nullable Region region) {
         this.regionWork.drain(region, pos -> this.regionizer.regionForChunk(
             pos.getX() >> 4, pos.getZ() >> 4));
     }
 
-    private void tickFullRegionsAsync(List<Region> regions, List<ScheduledDrain> drains,
-                                      Map<Integer, List<TickingBlockEntity>> blockEntities,
-                                      Consumer<Entity> entityConsumer, boolean tickEntityPhase,
-                                      RegionalLevelAccess levelAccess,
-                                      RegionalChunkWork chunkWork, Runnable eventDrain) {
-        tickUnownedRegionWork(drains, chunkWork, eventDrain);
-        chunkWork.finishGlobal().run();
+    private void tickFullRegionsAsync(List<Region> regions, RegionTickWork work) {
+        tickUnownedRegionWork(work);
+        work.chunks().finishGlobal().run();
         this.drainDeferredCallbacks();
         DeferredMainThreadWork.drain();
 
-        List<Entity> orphanSnapshot = tickEntityPhase && this.orphans.entityCount() > 0
+        List<Entity> orphanSnapshot = work.entityPhase() && this.orphans.entityCount() > 0
             ? new ArrayList<>(this.orphans.snapshot())
             : List.of();
-        tickOrphanEntities(orphanSnapshot, entityConsumer);
+        tickOrphanEntities(orphanSnapshot, work.entityTick());
         this.orphans.clearSnapshot();
-        if (tickEntityPhase) {
-            levelAccess.tessellate$tickRegionalBlockEntities(null,
-                blockEntities.getOrDefault(-1, List.of()));
+        List<TickingBlockEntity> unowned = this.unownedTickers.ready(this.serverTick,
+            work.tickersOf(-1));
+        if (work.entityPhase()) {
+            tickUnownedBlockEntities(work, unowned);
         }
 
-        Claims claims = claimRegions(regions, tickEntityPhase);
-        this.lastParallelRegions = claims.regions().size();
-        this.lastSkippedRegions = claims.skipped();
-        this.lastThrottledRegions = claims.throttled();
-
-        submitClaimedRegions(claims.regions(), drains, blockEntities, entityConsumer,
-            tickEntityPhase, levelAccess, chunkWork, eventDrain);
+        RegionTurns.Counts counts = this.turns.start(regions, work, this::mayStart);
+        this.lastParallelRegions = counts.started();
+        this.lastSkippedRegions = counts.skipped();
+        this.lastThrottledRegions = counts.throttled();
+        this.lastUnfinishedRegions = counts.unfinished();
     }
 
-    private Claims claimRegions(List<Region> regions, boolean tickEntityPhase) {
-        List<Claimed> claimed = new ArrayList<>(regions.size());
-        int skipped = 0;
-        int throttled = 0;
-        for (Region region : regions) {
-            RegionTickState state = this.states.computeIfAbsent(region.id(), RegionTickState::new);
-            if (region.tickDivisor() > 1) {
-                throttled++;
-            }
-            if (this.topologyBlocked.contains(region.id()) || !state.tryClaim()) {
-                skipped++;
-                region.markSkipped();
-                continue;
-            }
-            if (tickEntityPhase && state.entityCount() > 0) {
-                state.snapshot();
-            }
-            claimed.add(new Claimed(runFor(region), state));
-        }
-        return new Claims(claimed, skipped, throttled);
+    private boolean mayStart(Region region) {
+        return !this.topologyBlocked.contains(region.id()) && !this.unownedTickers.holds(region);
     }
 
-    private void submitClaimedRegions(List<Claimed> claimed, List<ScheduledDrain> drains,
-            Map<Integer, List<TickingBlockEntity>> blockEntities,
-            Consumer<Entity> entityConsumer, boolean tickEntityPhase,
-            RegionalLevelAccess levelAccess, RegionalChunkWork chunkWork, Runnable eventDrain) {
-        if (claimed.isEmpty()) {
-            if (tickEntityPhase) {
-                levelAccess.tessellate$finishRegionalBlockEntities();
-            }
-            return;
-        }
+    public int startLateTurns() {
+        return this.turns.hasLate() && Config.asyncRegionLoops && usesFullRegionTick()
+            && this.level.tickRateManager().runsNormally()
+            ? this.turns.startLate(this::mayStart)
+            : 0;
+    }
 
-        java.util.concurrent.atomic.AtomicInteger remaining = tickEntityPhase
-            ? new java.util.concurrent.atomic.AtomicInteger(claimed.size())
-            : null;
-        for (int i = 0; i < claimed.size(); i++) {
-            try {
-                submitClaimedRegion(claimed.get(i), remaining, drains, blockEntities,
-                    entityConsumer, tickEntityPhase, levelAccess, chunkWork, eventDrain);
-            } catch (RuntimeException | Error failure) {
-                // The failed item released its own claim. Release every claim that was never
-                // submitted too, or a later lease on those regions would wait forever.
-                claimed.subList(i + 1, claimed.size()).forEach(next -> next.state().release());
-                throw failure;
-            }
+    // Replays what the idle regions left, so that the entities and block entities they made get into
+    // the passes they start now.
+    void takeOverWhatRegionsMade(RegionTickWork work) {
+        this.drainDeferredCallbacks();
+        DeferredMainThreadWork.drain();
+        if (work.entityPhase()) {
+            work.level().tessellate$addNewBlockEntities(this, work.tickers());
         }
     }
 
-    private void submitClaimedRegion(Claimed item,
-            java.util.concurrent.atomic.AtomicInteger remaining, List<ScheduledDrain> drains,
-            Map<Integer, List<TickingBlockEntity>> blockEntities,
-            Consumer<Entity> entityConsumer, boolean tickEntityPhase,
-            RegionalLevelAccess levelAccess, RegionalChunkWork chunkWork, Runnable eventDrain) {
-        Region region = item.run().region();
-        try {
-            RegionWorkers.submit(() -> {
-                try {
-                    tickFullRegion(item.run(), item.state(), drains,
-                        blockEntities.getOrDefault(region.id(), List.of()), entityConsumer,
-                        tickEntityPhase, levelAccess, chunkWork, eventDrain);
-                } finally {
-                    // Flush compat batches while still claimed; after release() the region's next
-                    // tick could race the flush.
-                    RegionWorkers.runTaskEndHooksNow();
-                    item.state().release();
-                    DeferredMainThreadWork.deferForRegion(
-                        MainThreadBoundaries.Boundary.CHUNK_PLAYER_BROADCASTS,
-                        this.levelKey, region.id(),
-                        () -> chunkWork.finishRegion().accept(region));
-                    finishAsyncBlockEntityPhase(remaining, region, levelAccess);
-                }
-            }, failure -> {
-                RegionTracker.degradeToSerial("region#" + region.id()
-                    + " threw on a worker thread: " + failure, failure);
-                LOGGER.error("tessellate: region tick failed on a worker thread", failure);
-            });
-        } catch (RuntimeException | Error failure) {
-            item.state().release();
-            throw failure;
-        }
+    public static RegionRun runFor(Region region) {
+        return new RegionRun(region, region.tickShare(), region.currentSlice(),
+            region.sliceWidth());
     }
 
-    private void finishAsyncBlockEntityPhase(java.util.concurrent.atomic.AtomicInteger remaining,
-            Region region, RegionalLevelAccess levelAccess) {
-        if (remaining != null && remaining.decrementAndGet() == 0) {
-            DeferredMainThreadWork.deferForRegion(
-                MainThreadBoundaries.Boundary.BLOCK_ENTITY_REGISTRATION,
-                this.levelKey, region.id(), levelAccess::tessellate$finishRegionalBlockEntities);
-        }
-    }
-
-    private RegionRun runFor(Region region) {
-        int divisor = Math.max(1, region.tickDivisor());
-        return new RegionRun(region, divisor, region.currentSlice());
-    }
-
-    private void tickFullRegion(RegionRun run, RegionTickState state,
-                                List<ScheduledDrain> drains,
-                                List<TickingBlockEntity> blockEntities,
-                                Consumer<Entity> entityConsumer, boolean tickEntityPhase,
-                                RegionalLevelAccess levelAccess,
-                                RegionalChunkWork chunkWork, Runnable eventDrain) {
-        Region region = run.region();
-        region.recordExecutionThread(Thread.currentThread().getName(),
-            RegionWorkers.currentWorkerIndex());
-        RegionThreadContext.enter(region, this.levelKey);
-        long regionStart = System.nanoTime();
-        long nonBlockEntityNanos = 0L;
-        try {
-            drainRegionWork(region);
-            for (ScheduledDrain drain : drains) {
-                int budget = Math.max(1, drain.fullBudget() / run.divisor());
-                drain.body().accept(budget);
-            }
-            chunkWork.tickRegion().accept(run);
-            if (eventDrain != null) {
-                eventDrain.run();
-            }
-
-            if (tickEntityPhase) {
-                PhaseStats.measure(PhaseStats.Phase.ENTITIES, () -> {
-                    for (Entity entity : state.currentSnapshot()) {
-                        if (run.includes(entity.getId())) {
-                            tickEntity(entity, entityConsumer);
-                        }
-                    }
-                });
-                nonBlockEntityNanos = System.nanoTime() - regionStart;
-                levelAccess.tessellate$tickRegionalBlockEntities(region, blockEntities);
-            }
-        } finally {
-            region.recordTick(nonBlockEntityNanos == 0L
-                ? System.nanoTime() - regionStart
-                : nonBlockEntityNanos);
-            state.clearSnapshot();
-            RegionThreadContext.exit();
-        }
-    }
-
-    private void runUnownedScheduledDrains(List<ScheduledDrain> drains) {
+    private void runUnownedScheduledDrains(List<RegionTickWork.ScheduledDrain> drains) {
         UNOWNED_TICK_PASS.set(Boolean.TRUE);
         try {
-            for (ScheduledDrain drain : drains) {
-                drain.body().accept(drain.fullBudget());
+            for (RegionTickWork.ScheduledDrain drain : drains) {
+                drain.body().test(drain.fullBudget());
             }
         } finally {
             UNOWNED_TICK_PASS.remove();
@@ -679,9 +551,8 @@ public final class LevelRegionIndex implements RegionizerListener {
             drainRegionWork(region);
             PhaseStats.measure(PhaseStats.Phase.ENTITIES, () -> {
                 for (Entity entity : state.currentSnapshot()) {
-                    // Sliced by entity id: a stable, evenly spread key, so each entity ticks
-                    // exactly once per divisor ticks regardless of list order.
-                    if (slice >= 0 && !region.memberInSlice(entity.getId(), slice)) {
+                    if (slice >= 0 && !region.memberInSlice(entity.getId(), slice)
+                        && !RegionTurn.isPlayer(entity)) {
                         continue;
                     }
                     tickEntity(entity, consumer);
@@ -706,7 +577,7 @@ public final class LevelRegionIndex implements RegionizerListener {
         for (Region region : this.regionizer.regions()) {
             // A smaller budget rather than a skipped tick: LevelTicks keeps what does not fit
             // queued, so a throttled region drains at a steady reduced rate instead of in bursts.
-            int budget = Math.max(1, fullBudget / Math.max(1, region.tickDivisor()));
+            int budget = Math.max(1, (int) (fullBudget * region.tickShare()));
             RegionThreadContext.enter(region, this.levelKey);
             try {
                 drainRegionWork(region);
@@ -727,8 +598,8 @@ public final class LevelRegionIndex implements RegionizerListener {
     // A natural-spawn hook can trip the global guard before the full region envelope runs.
     // Preserve the scheduled work already captured earlier in this tick before serial fallback.
     public void drainCapturedScheduledFallback() {
-        for (ScheduledDrain drain : List.copyOf(this.scheduledDrains)) {
-            runPerRegionThenUnbound(drain.body(), drain.fullBudget());
+        for (RegionTickWork.ScheduledDrain drain : List.copyOf(this.scheduledDrains)) {
+            runPerRegionThenUnbound(drain.body()::test, drain.fullBudget());
         }
         this.scheduledDrains.clear();
     }
@@ -753,6 +624,29 @@ public final class LevelRegionIndex implements RegionizerListener {
         return binding != null && binding.region().ownsChunkLong(chunkPos);
     }
 
+    /**
+     * Main thread: waits for the regions whose workers may write to the chunk. False if one of them
+     * is still in the middle of its tick, because it waits for the main thread.
+     */
+    public boolean finishTicksAround(long chunkPos) {
+        if (!RegionWorkers.anyTaskInFlight()) {
+            return true;
+        }
+        long cell = RegionSectionPos.fromChunkLong(chunkPos, this.regionizer.sectionShift());
+        boolean finished = true;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                Region region = this.regionizer.regionForSection(RegionSectionPos.pack(
+                    RegionSectionPos.x(cell) + dx, RegionSectionPos.z(cell) + dz));
+                if (region != null && !regionIdle(region.id())) {
+                    awaitRegion(region.id());
+                    finished &= regionIdle(region.id());
+                }
+            }
+        }
+        return finished;
+    }
+
     public static boolean hasBoundRegion() {
         return RegionThreadContext.currentBinding() != null;
     }
@@ -769,6 +663,10 @@ public final class LevelRegionIndex implements RegionizerListener {
         return this.lastSkippedRegions;
     }
 
+    public int lastUnfinishedRegions() {
+        return this.lastUnfinishedRegions;
+    }
+
     // Only queues; tick() applies the queue so region identity is stable for a whole tick.
     public void onChunkStatusChange(long chunkPos, boolean entityTicking) {
         if (entityTicking) {
@@ -776,7 +674,9 @@ public final class LevelRegionIndex implements RegionizerListener {
             // section that already ticks happen on every player chunk crossing, and blocking the
             // neighborhood for them made those regions skip ticks for nothing.
             if (this.tickingChunks.add(chunkPos) && this.regionizer.queueAddChunkLong(chunkPos)) {
-                blockTopologyAround(chunkPos);
+                // One cell more than what merges. A worker there may be searching a cell that the
+                // section's region writes to from now on.
+                blockTopologyAround(chunkPos, this.regionizer.mergeRadius() + 1);
             }
         } else if (this.tickingChunks.contains(chunkPos)) {
             // Finish the current owner before unload can inspect or snapshot the chunk, then block
@@ -784,7 +684,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             this.leaseChunk(chunkPos);
             if (this.tickingChunks.remove(chunkPos)
                 && this.regionizer.queueRemoveChunkLong(chunkPos)) {
-                blockTopologyAround(chunkPos);
+                blockTopologyAround(chunkPos, this.regionizer.mergeRadius());
             }
         }
     }
@@ -797,6 +697,12 @@ public final class LevelRegionIndex implements RegionizerListener {
         boolean verifyNow = shouldVerify(initialVerify);
         prepareVerification(verifyNow, initialVerify);
         applyPendingTopology();
+
+        if (!Config.asyncRegionLoops || !usesFullRegionTick()) {
+            // These modes tick everything in a region themselves.
+            awaitAllRegions();
+            this.states.values().forEach(RegionTickState::dropTurn);
+        }
 
         this.blockEvents.reconcile();
 
@@ -811,12 +717,33 @@ public final class LevelRegionIndex implements RegionizerListener {
             Config.asyncRegionLoops && usesFullRegionTick());
     }
 
+    // As tick() does for chunks, between the start of the level tick and the first subsystem that
+    // ticks. The linked regions are idle.
+    boolean updateLinks() {
+        this.regionizer.queueLinks(RegionLinks.collect(this.level,
+            this.regionizer.sectionShift(), this.regionizer.links()));
+        this.linkTick++;
+        if (!this.regionizer.hasPendingChanges()) {
+            return false;
+        }
+        applyPendingTopology();
+        this.blockEvents.reconcile();
+        return true;
+    }
+
+    // How often the links have been updated. See CarriedEntities.
+    int linkTick() {
+        return this.linkTick;
+    }
+
     private void resetTickState() {
         // Only the region entity path sets this, so a stale value would misreport the vanilla path.
         this.lastEntityTickNanos = 0L;
+        this.lastUpdateNanos = 0L;
         this.scheduledDrains.clear();
         this.blockEventDrain = null;
         this.fullRegionTickExecuted = false;
+        this.turns.dropLate();
         this.serverTick++;
     }
 
@@ -846,20 +773,24 @@ public final class LevelRegionIndex implements RegionizerListener {
         if (this.regionizer.hasPendingChanges()) {
             MainThreadBoundaries.measure(MainThreadBoundaries.Boundary.TOPOLOGY_BARRIER,
                 MainThreadBoundaries.globalSource(this.levelKey), () -> {
-                    awaitBlockedTopology();
-                    // The wait can make callbacks and handoffs ready. Replay them against the
-                    // old ownership map before changing that map.
-                    drainDeferredCallbacks();
-                    DeferredMainThreadWork.drain();
+                    int blocked;
+                    do {
+                        blocked = this.topologyBlocked.size();
+                        awaitBlockedTopology();
+                        // The wait can make callbacks and handoffs ready. Replay them against the
+                        // old ownership map before changing that map. They can load chunks, and
+                        // the change then affects more regions.
+                        drainDeferredCallbacks();
+                        DeferredMainThreadWork.drain();
+                    } while (this.topologyBlocked.size() > blocked);
                     long start = System.nanoTime();
                     this.regionizer.update();
                     this.topologyVersion++;
                     rehomeOrphans();
                     this.topologyBlocked.clear();
-                    this.lastUpdateNanos = System.nanoTime() - start;
+                    this.lastUpdateNanos += System.nanoTime() - start;
                 });
         } else {
-            this.lastUpdateNanos = 0L;
             // An add/remove pair can cancel in Regionizer's queue during one server tick. The
             // affected regions were already leased, and with no net topology work they may run.
             this.topologyBlocked.clear();
@@ -867,15 +798,27 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     private void updateRegionCosts() {
+        boolean mayFallBehind = Config.asyncRegionLoops && usesFullRegionTick();
         for (Region region : this.regionizer.regions()) {
+            if (mayFallBehind) {
+                region.updatePace();
+            } else {
+                region.resetPace();
+            }
             // Must happen before any subsystem reads currentSlice() this tick.
-            region.advanceSlice();
+            if (!mayFallBehind || hasBegunSlice(region)) {
+                region.advanceSlice();
+            }
             // lastTickNanos covers only the slice that ran; scale it back to the whole region or
             // the throttle would immediately undo itself.
             region.updateCost(
-                region.lastTickNanos() * region.tickDivisor(),
-                region.lastBlockEntityNanos() * region.tickDivisor());
+                (long) (region.lastTickNanos() / region.lastTickShare()),
+                (long) (region.lastBlockEntityNanos() / region.lastTickShare()));
         }
+    }
+
+    private boolean hasBegunSlice(Region region) {
+        return this.states.get(region.id()).hasBegunSlice(region.sliceNumber());
     }
 
     // Waits for the one region owning this cell rather than a global barrier, so a slow region
@@ -885,33 +828,49 @@ public final class LevelRegionIndex implements RegionizerListener {
         if (region == null) {
             return;
         }
-        RegionTickState state = this.states.get(region.id());
+        awaitRegion(region.id());
+    }
+
+    void awaitRegion(int regionId) {
+        RegionTickState state = this.states.get(regionId);
         if (state != null) {
             state.awaitIdle();
         }
     }
 
-    // Entity storage is written one cell beyond a region (an entity stepping into the buffer), so
-    // a main-thread write must also wait for a region owning any neighbour. Without it, a write to
-    // an unowned buffer cell raced the adjacent worker, and dropping an empty shard there could
-    // orphan the section a worker was about to fill.
-    public void leaseCellAndNeighbours(long cell) {
-        int cellX = RegionSectionPos.x(cell);
-        int cellZ = RegionSectionPos.z(cell);
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                this.leaseCell(RegionSectionPos.pack(cellX + dx, cellZ + dz));
-            }
-        }
+    // Whether the unowned block entities around this position skipped the current server tick,
+    // because a region near them is still running.
+    public boolean unownedTickersWait(BlockPos pos) {
+        return this.unownedTickers.isWaiting(this.serverTick, pos);
     }
 
     public void leaseChunk(long chunkPos) {
         this.leaseCell(RegionSectionPos.fromChunkLong(chunkPos, this.regionizer.sectionShift()));
     }
 
+    // For a player's connection tick. The player has had its tick in the region afterwards, even if
+    // the region got no worker or had to sit this one out.
+    public void leasePlayer(ServerPlayer player) {
+        long chunkPos = player.chunkPosition().toLong();
+        this.leaseChunk(chunkPos);
+        Region region = this.regionizer.regionForChunkLong(chunkPos);
+        RegionTickState state = region == null ? null : this.states.get(region.id());
+        if (state != null && state.turn() != null) {
+            state.turn().tickPlayersWithoutWorker(state::holds);
+        }
+    }
+
     public boolean regionIdle(int regionId) {
         RegionTickState state = this.states.get(regionId);
         return state == null || !state.isInFlight();
+    }
+
+    // False if the region is behind: its latest turn ended before it got to the new pass. Work that
+    // belongs to a region's tick waits for that, so it slows down with the region. While the region
+    // runs there is no telling.
+    public boolean startedLastPass(int regionId) {
+        RegionTickState state = this.states.get(regionId);
+        return state == null || state.isInFlight() || state.startedNewPass();
     }
 
     public boolean chunkIdle(long chunkPos) {
@@ -921,17 +880,16 @@ public final class LevelRegionIndex implements RegionizerListener {
 
     public void awaitAllRegions() {
         for (RegionTickState state : this.states.values()) {
-            state.awaitIdle();
+            state.gate().awaitIdleWithOthers();
         }
     }
 
-    private void blockTopologyAround(long chunkPos) {
+    private void blockTopologyAround(long chunkPos, int radius) {
         // No waiting here: the caller may hold a vanilla lock a running region also needs. The
         // next tick waits in awaitBlockedTopology before applying the change.
         long cell = RegionSectionPos.fromChunkLong(chunkPos, this.regionizer.sectionShift());
         int x = RegionSectionPos.x(cell);
         int z = RegionSectionPos.z(cell);
-        int radius = this.regionizer.mergeRadius();
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 Region region = this.regionizer.regionForSection(
@@ -944,11 +902,18 @@ public final class LevelRegionIndex implements RegionizerListener {
     }
 
     private void awaitBlockedTopology() {
-        for (int regionId : this.topologyBlocked) {
-            RegionTickState state = this.states.get(regionId);
-            if (state != null) {
-                state.awaitIdle();
-            }
+        // Copies, as a wait can load a chunk for a worker, and so block more regions.
+        for (int regionId : List.copyOf(this.topologyBlocked)) {
+            awaitRegion(regionId);
+        }
+        for (Region region : List.copyOf(this.regionizer.regionsToRelink())) {
+            awaitRegion(region.id());
+        }
+    }
+
+    void leaseLinkedRegions() {
+        for (Region region : this.regionizer.linkedRegions()) {
+            awaitRegion(region.id());
         }
     }
 
@@ -962,7 +927,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             return;
         }
         RegionTickState state = this.states.get(region.id());
-        if (state != null && state.isInFlight()) {
+        if (state != null && state.gate().isBusy()) {
             Ownership.reportMainThreadRace(this.levelKey, region.id(), cell,
                 RegionTracker.violations(), Config.strictGuard);
         }
@@ -1063,187 +1028,6 @@ public final class LevelRegionIndex implements RegionizerListener {
         }
     }
 
-    // Rebuilt from the level's list every tick rather than tracked incrementally, so the level
-    // list stays the single source of truth and nothing can drift.
-    public void prepareBlockEntityTickers(List<TickingBlockEntity> tickers) {
-        long start = System.nanoTime();
-
-        Iterator<TickingBlockEntity> compacting = tickers.iterator();
-        while (compacting.hasNext()) {
-            TickingBlockEntity ticker = compacting.next();
-            if (ticker.isRemoved()) {
-                this.tickerPositions.remove(ticker);
-                compacting.remove();
-            }
-        }
-
-        for (RegionTickState state : this.states.values()) {
-            state.clearBlockEntityBuffer();
-        }
-        this.orphans.clearBlockEntityBuffer();
-
-        for (TickingBlockEntity ticker : tickers) {
-            BlockPos pos = positionOf(ticker);
-            if (pos == null) {
-                // Unplaceable third-party tickers retain vanilla ordering in the orphan bucket.
-                reportUnplaceableTicker(ticker);
-                this.orphans.bufferBlockEntity(ticker);
-                continue;
-            }
-            stateForPos(pos).bufferBlockEntity(ticker);
-        }
-
-        this.lastBlockEntityGroupNanos = System.nanoTime() - start;
-        this.orphanBlockEntityCount = this.orphans.blockEntityCount();
-    }
-
-    // Copies block-entity membership so an async task never reads next tick's reused buffers.
-    public Map<Integer, List<TickingBlockEntity>> snapshotBlockEntityTickers(
-        List<TickingBlockEntity> tickers) {
-        long start = System.nanoTime();
-        tickers.removeIf(this::removeTickerIfRemoved);
-
-        Int2ObjectOpenHashMap<List<TickingBlockEntity>> grouped = new Int2ObjectOpenHashMap<>();
-        int orphanCount = groupBlockEntityTickers(tickers, grouped);
-        // Reset only after grouping, which sizes the new lists from the previous counts.
-        for (RegionTickState state : this.states.values()) {
-            state.reportBlockEntityCount(0);
-        }
-        reportBlockEntityCounts(grouped);
-        this.lastBlockEntityGroupNanos = System.nanoTime() - start;
-        this.orphanBlockEntityCount = orphanCount;
-        return grouped;
-    }
-
-    private boolean removeTickerIfRemoved(TickingBlockEntity ticker) {
-        if (!ticker.isRemoved()) {
-            return false;
-        }
-        this.tickerPositions.remove(ticker);
-        return true;
-    }
-
-    // Tickers of one chunk sit next to each other in the list, so the chunk's region is
-    // looked up once per run of them rather than once per block entity.
-    private int groupBlockEntityTickers(List<TickingBlockEntity> tickers,
-            Int2ObjectMap<List<TickingBlockEntity>> grouped) {
-        int orphanCount = 0;
-        long lastChunk = Long.MIN_VALUE;
-        Region region = null;
-        for (TickingBlockEntity ticker : tickers) {
-            BlockPos pos = positionOf(ticker);
-            if (pos == null) {
-                reportUnplaceableTicker(ticker);
-                blockEntityGroup(grouped, -1).add(ticker);
-                orphanCount++;
-                continue;
-            }
-            if (ChunkPos.asLong(pos) != lastChunk) {
-                lastChunk = ChunkPos.asLong(pos);
-                region = this.regionizer.regionForChunk(
-                    SectionPos.blockToSectionCoord(pos.getX()),
-                    SectionPos.blockToSectionCoord(pos.getZ()));
-            }
-            if (region == null) {
-                blockEntityGroup(grouped, -1).add(ticker);
-                orphanCount++;
-            } else if (region.memberInSlice(pos.hashCode(), region.currentSlice())) {
-                blockEntityGroup(grouped, region.id()).add(ticker);
-            }
-        }
-        return orphanCount;
-    }
-
-    private List<TickingBlockEntity> blockEntityGroup(
-            Int2ObjectMap<List<TickingBlockEntity>> grouped, int regionId) {
-        List<TickingBlockEntity> group = grouped.get(regionId);
-        if (group != null) {
-            return group;
-        }
-        RegionTickState state = this.states.get(regionId);
-        int previousSize = regionId < 0 ? this.orphanBlockEntityCount
-            : state == null ? 0 : state.blockEntityCount();
-        group = new ArrayList<>(previousSize);
-        grouped.put(regionId, group);
-        return group;
-    }
-
-    private void reportBlockEntityCounts(Map<Integer, List<TickingBlockEntity>> grouped) {
-        for (Map.Entry<Integer, List<TickingBlockEntity>> entry : grouped.entrySet()) {
-            if (entry.getKey() >= 0) {
-                this.states.computeIfAbsent(entry.getKey(), RegionTickState::new)
-                    .reportBlockEntityCount(entry.getValue().size());
-            }
-        }
-    }
-
-    public Iterator<TickingBlockEntity> orderBlockEntityTickers(List<TickingBlockEntity> tickers) {
-        prepareBlockEntityTickers(tickers);
-
-        List<Region> regionOrder = new ArrayList<>(this.states.size() + 1);
-        List<List<TickingBlockEntity>> buffers = new ArrayList<>(this.states.size() + 1);
-        for (Region region : this.regionizer.regions()) {
-            RegionTickState state = this.states.get(region.id());
-            if (state == null) {
-                continue;
-            }
-            regionOrder.add(region);
-            int slice = region.currentSlice();
-            buffers.add(slice < 0 ? state.blockEntityBuffer() : state.sliceBlockEntities(region, slice));
-        }
-        regionOrder.add(null);
-        buffers.add(this.orphans.blockEntityBuffer());
-
-        return new RegionOrderedTickers(tickers, regionOrder, buffers, this.tickerPositions::remove);
-    }
-
-    // Lithium's sleeping block entities rebind to a delegate whose getPos() returns null. Block
-    // entities never move, so the position seen while the ticker was awake stays valid.
-    @Nullable
-    private BlockPos positionOf(TickingBlockEntity ticker) {
-        BlockPos pos = ticker.getPos();
-        if (pos != null) {
-            this.tickerPositions.putIfAbsent(ticker, pos);
-            return pos;
-        }
-        return this.tickerPositions.get(ticker);
-    }
-
-    private void reportUnplaceableTicker(TickingBlockEntity ticker) {
-        String type = ticker.getClass().getName();
-        if (this.unplaceableTickerTypes.add(type)) {
-            LOGGER.warn("[{}] block entity ticker {} reports a null position "
-                    + "(type '{}', removed={}); it cannot be assigned to a region and will be "
-                    + "ticked last. Regional attribution for it is unavailable.",
-                this.levelKey, type, safeType(ticker), ticker.isRemoved());
-        }
-    }
-
-    private static String safeType(TickingBlockEntity ticker) {
-        try {
-            return ticker.getType();
-        } catch (RuntimeException e) {
-            return "<threw " + e.getClass().getSimpleName() + ">";
-        }
-    }
-
-    private RegionTickState stateForPos(BlockPos pos) {
-        Region region = this.regionizer.regionForChunk(
-            SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
-        if (region == null) {
-            return this.orphans;
-        }
-        return this.states.computeIfAbsent(region.id(), RegionTickState::new);
-    }
-
-    public long lastBlockEntityGroupNanos() {
-        return this.lastBlockEntityGroupNanos;
-    }
-
-    public int orphanBlockEntityCount() {
-        return this.orphanBlockEntityCount;
-    }
-
     private void verifyEntities() {
         int misplaced = 0;
 
@@ -1314,6 +1098,15 @@ public final class LevelRegionIndex implements RegionizerListener {
         }
 
         RegionTickState source = this.states.get(original.id());
+        rehomeSplitEntities(source);
+        this.turns.split(original, splitOff, this.blockEntities::regionOf);
+
+        if (Config.logRegionChanges) {
+            LOGGER.info("[{}] region#{} split off {} region(s)", this.levelKey, original.id(), splitOff.size());
+        }
+    }
+
+    private void rehomeSplitEntities(@Nullable RegionTickState source) {
         if (source != null && source.entityCount() > 0) {
             List<Entity> members = new ArrayList<>(source.snapshot());
             source.clearSnapshot();
@@ -1325,10 +1118,6 @@ public final class LevelRegionIndex implements RegionizerListener {
                 }
             }
         }
-
-        if (Config.logRegionChanges) {
-            LOGGER.info("[{}] region#{} split off {} region(s)", this.levelKey, original.id(), splitOff.size());
-        }
     }
 
     // Normally already empty, since entities leave through onTickingEnd before their chunk
@@ -1336,6 +1125,9 @@ public final class LevelRegionIndex implements RegionizerListener {
     @Override
     public void onRegionDestroyed(Region region) {
         RegionTickState state = this.states.remove(region.id());
+        if (state != null) {
+            state.dropTurn();
+        }
         if (state != null && state.entityCount() > 0) {
             this.orphans.absorb(state);
             LOGGER.warn("[{}] region#{} was destroyed holding {} ticking entity(s); "

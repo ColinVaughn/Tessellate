@@ -1,5 +1,6 @@
 package org.texboobcat.tessellate.compat.patch;
 
+import org.texboobcat.tessellate.compat.create.CreateModule;
 import org.texboobcat.tessellate.compat.sable.SableModule;
 
 import java.util.List;
@@ -11,7 +12,8 @@ import java.util.List;
 public final class CompatModules {
 
     private static final List<CompatModule> MODULES = List.of(
-        new SableModule()
+        new SableModule(),
+        new CreateModule()
     );
 
     private CompatModules() {

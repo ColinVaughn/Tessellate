@@ -1,5 +1,7 @@
 package org.texboobcat.tessellate.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.world.level.entity.EntityAccess;
@@ -22,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.RegionShardedEntityStorage;
+import org.texboobcat.tessellate.region.MainThreadCalls;
 
 import java.util.Set;
 import java.util.UUID;
@@ -90,6 +93,32 @@ public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess
             Config.sectionShift);
     }
 
+    // It goes through a set of chunks that loading one changes.
+    @WrapMethod(method = "processUnloads")
+    private void tessellate$holdMainThreadCalls(Operation<Void> original) {
+        boolean held = MainThreadCalls.beginUnloads();
+        try {
+            original.call();
+        } finally {
+            MainThreadCalls.endUnloads(held);
+        }
+    }
+
+    // Not in the middle of a tick of these entities: whatever it still did to them would be lost.
+    // Vanilla tries again in the next tick.
+    @Inject(method = "processChunkUnload", at = @At("HEAD"), cancellable = true)
+    private void tessellate$finishTickFirst(long chunkPos, CallbackInfoReturnable<Boolean> cir) {
+        RegionShardedEntityStorage<T> sharded = tessellate$sharded();
+        if (sharded != null) {
+            sharded.leaseChunk(chunkPos);
+            // Outside of unloads, the wait may have loaded this very chunk for a worker.
+            if (MainThreadCalls.isUnloading() ? MainThreadCalls.keepsRegionsWaiting()
+                : this.chunkVisibility.get(chunkPos) != Visibility.HIDDEN) {
+                cir.setReturnValue(false);
+            }
+        }
+    }
+
     @Inject(method = "addEntity", at = @At("HEAD"))
     private void tessellate$leaseEntityAdd(T entity, boolean worldGenSpawned,
                                         CallbackInfoReturnable<Boolean> cir) {
@@ -108,6 +137,9 @@ public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess
         RegionShardedEntityStorage<T> sharded = tessellate$sharded();
         if (sharded != null) {
             sharded.leaseChunk(pos.toLong());
+            if (!visibility.isTicking()) {
+                sharded.chunkStoppedTicking(pos.toLong());
+            }
         }
     }
 

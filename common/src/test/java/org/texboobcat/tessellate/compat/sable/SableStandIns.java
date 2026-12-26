@@ -41,6 +41,8 @@ final class SableStandIns {
     static final String VOXEL = "dev/ryanhcode/sable/physics/chunk/VoxelNeighborhoodState";
     static final String COMMON_EVENTS = "dev/ryanhcode/sable/SableCommonEvents";
 
+    static final String PHYSICS_OBJECT = SablePatches.PHYSICS_OBJECT.replace('.', '/');
+    static final String OBJECT_SET = "it/unimi/dsi/fastutil/objects/ReferenceOpenHashSet";
     static final String OBSERVER = "dev/ryanhcode/sable/api/sublevel/SubLevelObserver";
     static final String CONTAINER = "dev/ryanhcode/sable/api/sublevel/SubLevelContainer";
     static final String SERVER_CONTAINER =
@@ -55,6 +57,18 @@ final class SableStandIns {
         "dev/ryanhcode/sable/util/iterator/ListBackedFilterIterator";
     static final String KINEMATIC = "dev/ryanhcode/sable/api/sublevel/KinematicContraption";
     static final String BODY = "dev/ryanhcode/sable/api/physics/PhysicsPipelineBody";
+    static final String LEVEL_PLOT = "dev/ryanhcode/sable/sublevel/plot/LevelPlot";
+    static final String ASSEMBLY = "dev/ryanhcode/sable/api/SubLevelAssemblyHelper";
+    static final String TRANSFORM = ASSEMBLY + "$AssemblyTransform";
+    static final String SUB_LEVEL = "dev/ryanhcode/sable/sublevel/SubLevel";
+    static final String SERVER_SUB_LEVEL = "dev/ryanhcode/sable/sublevel/ServerSubLevel";
+    static final String SERIALIZER =
+        "dev/ryanhcode/sable/sublevel/storage/serialization/SubLevelSerializer";
+    static final String BODY_HANDLE = "dev/ryanhcode/sable/api/physics/handle/RigidBodyHandle";
+    static final String HEAT_MAP =
+        "dev/ryanhcode/sable/sublevel/plot/heat/SubLevelHeatMapManager";
+    static final String MASS_TRACKER = "dev/ryanhcode/sable/api/physics/mass/MassTracker";
+    static final String CENTER_OF_MASS_MEMO = MASS_TRACKER + "$1";
     static final String VECTOR = "Lorg/joml/Vector3dc;";
     static final String QUATERNION = "Lorg/joml/Quaterniondc;";
     static final String SHAPE = "net/minecraft/world/phys/shapes/VoxelShape";
@@ -94,6 +108,18 @@ final class SableStandIns {
         + VECTOR + ")V";
     static final String TELEPORT = "teleport(L" + BODY + ";" + VECTOR + QUATERNION + ")V";
     static final String WAKE_UP = "wakeUp(L" + BODY + ";)V";
+    static final String LINEAR_VELOCITY = "getLinearVelocity(I)[D";
+    static final String RAPIER_NATIVES = "dev/ryanhcode/sable/physics/impl/rapier/Rapier3D";
+    static final String VELOCITY = "(L" + BODY + ";Lorg/joml/Vector3d;)Lorg/joml/Vector3d;";
+    static final String CONTAINER_TICK = "tick()V";
+    static final String MOVE_BLOCKS = "moveBlocks(L" + SERVER_LEVEL + ";L" + TRANSFORM
+        + ";Ljava/lang/Iterable;)V";
+    static final String EXPAND = "expandIfNecessary(L" + BLOCK_POS + ";)V";
+    static final String UPDATE_MASS = "updateMassDataFromBlockChange(L" + SUB_LEVEL + ";L"
+        + BLOCK_POS + ";L" + BLOCK_STATE + ";L" + BLOCK_STATE + ";Z)V";
+    static final String ADD_INERTIA = "addBlockInertia(D)V";
+    static final String CENTER_OF_MASS_APPLY = "apply(L" + BLOCK_GETTER + ";L" + BLOCK_STATE
+        + ";)Ljava/lang/Object;";
     static final String INIT = "<init>()V";
     static final String QUERY_LAMBDA = "lambda$queryIntersecting$4(Ljava/util/function/Predicate;)"
         + "Ljava/util/Iterator;";
@@ -108,11 +134,21 @@ final class SableStandIns {
         targets.put(SablePatches.PHYSICS_SYSTEM, physicsSystem());
         targets.put(SablePatches.COMMON_EVENTS, commonEvents());
         targets.put(SablePatches.RAPIER_PIPELINE, rapierPipeline());
+        targets.put(SablePatches.RAPIER_NATIVES, rapierNatives("I"));
         targets.put(SablePatches.VOXEL_NEIGHBORHOOD, voxelNeighborhood());
         targets.put(SablePatches.VOXEL_SOLID_MEMO, solidMemo());
         targets.put(SablePatches.VOXEL_FULL_BLOCK_MEMO, fullBlockMemo());
         targets.put(SablePatches.TICKET_MANAGER, ticketManager());
         targets.put(SablePatches.SUB_LEVEL_CONTAINER, container());
+        targets.put(SablePatches.SERVER_CONTAINER, serverContainer());
+        targets.put(SablePatches.LEVEL_PLOT, levelPlot());
+        targets.put(SablePatches.ASSEMBLY_HELPER, assemblyHelper());
+        targets.put(SablePatches.SERVER_SUB_LEVEL, serverSubLevel());
+        targets.put(SablePatches.SUB_LEVEL_SERIALIZER, serializer());
+        targets.put(SablePatches.MASS_TRACKER, massTracker());
+        targets.put(SablePatches.CENTER_OF_MASS_MEMO, centerOfMassMemo());
+        targets.put(SablePatches.FLOATING_BLOCKS, floatingBlocks());
+        targets.put(SablePatches.ENTITY_COLLISION, entityCollision());
         return targets;
     }
 
@@ -120,10 +156,20 @@ final class SableStandIns {
     static List<ClassNode> support() {
         return List.of(
             PatchTestKit.finish(PatchTestKit.newInterface(OBSERVER)),
+            PatchTestKit.finish(PatchTestKit.newInterface(PHYSICS_OBJECT)),
             PatchTestKit.finish(PatchTestKit.newInterface(PIPELINE)),
             PatchTestKit.finish(PatchTestKit.newInterface(KINEMATIC)),
-            PatchTestKit.finish(PatchTestKit.newInterface(BODY)),
-            filterIterator(), serverContainer(), plotHolder());
+            body(),
+            PatchTestKit.finish(PatchTestKit.newInterface(TRANSFORM)),
+            PatchTestKit.finish(PatchTestKit.newInterface(SUB_LEVEL)),
+            filterIterator(), plotHolder());
+    }
+
+    private static ClassNode body() {
+        ClassNode node = PatchTestKit.newInterface(BODY);
+        node.methods.add(new org.objectweb.asm.tree.MethodNode(ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+            "isRemoved", "()Z", null, null));
+        return PatchTestKit.finish(node);
     }
 
     /**
@@ -217,9 +263,14 @@ final class SableStandIns {
     static ClassNode physicsSystem() {
         ClassNode node = PatchTestKit.newClass(PHYSICS_SYSTEM, OBSERVER);
         PatchTestKit.field(node, ACC_PRIVATE | ACC_FINAL, "level", "L" + SERVER_LEVEL + ";");
+        PatchTestKit.field(node, ACC_PRIVATE | ACC_FINAL, "arbitraryObjects",
+            "Ljava/util/Collection;");
         PatchTestKit.method(node, ACC_PUBLIC, "<init>", "(L" + SERVER_LEVEL + ";)V")
             .superInit()
             .aload(0).aload(1).putfield(PHYSICS_SYSTEM, "level", "L" + SERVER_LEVEL + ";")
+            .aload(0).typeInsn(Opcodes.NEW, OBJECT_SET).op(Opcodes.DUP)
+            .invokespecial(OBJECT_SET, "<init>", "()V")
+            .putfield(PHYSICS_SYSTEM, "arbitraryObjects", "Ljava/util/Collection;")
             .ret();
         PatchTestKit.method(node, ACC_PUBLIC, "tick", "(L" + CONTAINER + ";)V")
             .probe("ticketUpdate")
@@ -233,8 +284,22 @@ final class SableStandIns {
         PatchTestKit.method(node, ACC_PUBLIC, "handleBlockChange", BLOCK_CHANGE)
             .probe("handleBlockChange", 3, 4, 5)
             .ret();
+        PatchTestKit.method(node, ACC_PUBLIC, "updateMassDataFromBlockChange",
+                UPDATE_MASS.substring("updateMassDataFromBlockChange".length()))
+            .probe("updateMass")
+            .ret();
         PatchTestKit.method(node, ACC_PUBLIC, "wakeUpObjectsAt", "(III)V")
             .probe("wakeUpObjectsAt")
+            .ret();
+        PatchTestKit.method(node, ACC_PUBLIC, "addObject", "(L" + PHYSICS_OBJECT + ";)V")
+            .probe("addObject")
+            .ret();
+        // Something to tell scenes apart by.
+        PatchTestKit.method(node, ACC_PUBLIC, "getPipeline", "()L" + PIPELINE + ";")
+            .aload(0)
+            .returnTop();
+        PatchTestKit.method(node, ACC_PUBLIC, "removeObject", "(L" + PHYSICS_OBJECT + ";)V")
+            .probe("removeObject")
             .ret();
         PatchTestKit.method(node, ACC_PUBLIC, "getLevel", "()L" + SERVER_LEVEL + ";")
             .aload(0).getfield(PHYSICS_SYSTEM, "level", "L" + SERVER_LEVEL + ";")
@@ -290,10 +355,24 @@ final class SableStandIns {
     static ClassNode rapierPipeline() {
         ClassNode node = PatchTestKit.newClass(RAPIER, PIPELINE);
         PatchTestKit.field(node, ACC_PRIVATE | ACC_FINAL, "level", "L" + SERVER_LEVEL + ";");
+        PatchTestKit.field(node, ACC_PUBLIC, "poseCache", "[D");
         PatchTestKit.method(node, ACC_PUBLIC, "<init>", "(L" + SERVER_LEVEL + ";)V")
             .superInit()
             .aload(0).aload(1).putfield(RAPIER, "level", "L" + SERVER_LEVEL + ";")
             .ret();
+        // Sable passes the array to a native method, then copies it.
+        PatchTestKit.method(node, ACC_PUBLIC, "getLinearVelocity", "(I)[D")
+            .aload(0).getfield(RAPIER, "poseCache", "[D")
+            .returnTop();
+        for (String adder : List.of("addConstraint", "addRope", "addBox")) {
+            PatchTestKit.method(node, ACC_PUBLIC, adder, "()V").probe(adder).ret();
+        }
+        for (String getter : List.of("getLinearVelocity", "getAngularVelocity")) {
+            PatchTestKit.method(node, ACC_PUBLIC, getter, VELOCITY)
+                .probe(getter)
+                .aload(2)
+                .returnTop();
+        }
         PatchTestKit.method(node, ACC_PUBLIC, "handleChunkSectionAddition",
                 "(L" + SECTION + ";IIIZ)V")
             .probe("handleChunkSectionAddition", 2, 3, 4)
@@ -329,6 +408,24 @@ final class SableStandIns {
             .astore(9)
             .probe("rapierHandleBlockChange")
             .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /**
+     * Some of {@code Rapier3D}. Its methods take the scene as {@code scene}: {@code I} before Sable
+     * 2.0, {@code J} since.
+     */
+    static ClassNode rapierNatives(String scene) {
+        ClassNode node = PatchTestKit.newClass(RAPIER_NATIVES);
+        for (String method : List.of("step(" + scene + "D)V", "tick(" + scene + "D)V",
+                "createSubLevel(" + scene + "I[D)V", "newVoxelCollider(DDDZ)I", "dispose()V")) {
+            int desc = method.indexOf('(');
+            node.methods.add(new org.objectweb.asm.tree.MethodNode(ACC_PUBLIC | ACC_STATIC
+                | Opcodes.ACC_NATIVE, method.substring(0, desc), method.substring(desc), null,
+                null));
+        }
+        PatchTestKit.method(node, ACC_PUBLIC | ACC_STATIC, "nextBodyID", "()I")
+            .iconst(1).returnTop();
         return PatchTestKit.finish(node);
     }
 
@@ -481,6 +578,7 @@ final class SableStandIns {
         PatchTestKit.method(node, ACC_PUBLIC, "getAllSubLevels", "()Ljava/util/List;")
             .aload(0).getfield(CONTAINER, "allSubLevels", "Ljava/util/List;")
             .returnTop();
+        PatchTestKit.method(node, ACC_PUBLIC, "getLevel", "()L" + LEVEL + ";").ret();
         PatchTestKit.method(node, ACC_PRIVATE | ACC_SYNTHETIC, "lambda$queryIntersecting$4",
                 "(Ljava/util/function/Predicate;)Ljava/util/Iterator;")
             .typeInsn(Opcodes.NEW, FILTER_ITERATOR).op(Opcodes.DUP)
@@ -492,6 +590,118 @@ final class SableStandIns {
         PatchTestKit.method(node, ACC_PUBLIC | ACC_STATIC, "getContainer",
                 "(L" + SERVER_LEVEL + ";)L" + SERVER_CONTAINER + ";")
             .newObject(SERVER_CONTAINER).returnTop();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code LevelPlot}: a change at the edge of a chunk adds the chunk beside it. */
+    static ClassNode levelPlot() {
+        ClassNode node = PatchTestKit.newClass(LEVEL_PLOT);
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PUBLIC, "newEmptyChunk", "(L" + CHUNK_POS + ";)V")
+            .probe("newEmptyChunk")
+            .ret();
+        PatchTestKit.method(node, ACC_PUBLIC, "expandIfNecessary",
+                EXPAND.substring("expandIfNecessary".length()))
+            .aload(0).op(Opcodes.ACONST_NULL)
+            .invokevirtual(LEVEL_PLOT, "newEmptyChunk", "(L" + CHUNK_POS + ";)V")
+            .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code ServerSubLevel.tick}, which splits the sub-level through its heat map. */
+    static ClassNode serverSubLevel() {
+        ClassNode node = PatchTestKit.newClass(SERVER_SUB_LEVEL);
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PUBLIC, "tick", "()V")
+            .op(Opcodes.ACONST_NULL)
+            .invokevirtual(HEAT_MAP, "tick", "()V")
+            .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code SubLevelSerializer.serialize}, which saves both velocities of the body. */
+    static ClassNode serializer() {
+        String velocity = "(Lorg/joml/Vector3d;)Lorg/joml/Vector3d;";
+        ClassNode node = PatchTestKit.newClass(SERIALIZER);
+        PatchTestKit.method(node, ACC_PRIVATE | ACC_STATIC, "serialize", "()V")
+            .op(Opcodes.ACONST_NULL)
+            .op(Opcodes.ACONST_NULL)
+            .invokevirtual(BODY_HANDLE, "getLinearVelocity", velocity)
+            .op(Opcodes.POP)
+            .op(Opcodes.ACONST_NULL)
+            .op(Opcodes.ACONST_NULL)
+            .invokevirtual(BODY_HANDLE, "getAngularVelocity", velocity)
+            .op(Opcodes.POP)
+            .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code SubLevelAssemblyHelper.moveBlocks}, which writes chunks directly. */
+    static ClassNode assemblyHelper() {
+        ClassNode node = PatchTestKit.newClass(ASSEMBLY);
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PUBLIC | ACC_STATIC, "moveBlocks",
+                MOVE_BLOCKS.substring("moveBlocks".length()))
+            .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code MassTracker.addBlockInertia}, static, with one scratch matrix for every caller. */
+    static ClassNode massTracker() {
+        ClassNode node = PatchTestKit.newClass(MASS_TRACKER);
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PRIVATE | ACC_STATIC, "addBlockInertia", "(D)V").ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code SubLevelEntityCollision}, down to the sub-level's pose and the box of blocks. */
+    static ClassNode entityCollision() {
+        ClassNode node = PatchTestKit.newClass(SablePatches.ENTITY_COLLISION.replace('.', '/'));
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PUBLIC | ACC_STATIC, "collide",
+                "(L" + SUB_LEVEL + ";L" + BLOCK_POS + ";)V")
+            .aload(0).invokevirtual(SUB_LEVEL, "logicalPose", "()Ljava/lang/Object;")
+            .op(Opcodes.POP)
+            .aload(1).aload(1)
+            .invokestatic(BLOCK_POS, "betweenClosed",
+                "(L" + BLOCK_POS + ";L" + BLOCK_POS + ";)Ljava/lang/Iterable;")
+            .op(Opcodes.POP).ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code FloatingBlockData}, which has one scratch matrix and vector for every caller. */
+    static ClassNode floatingBlocks() {
+        String name = SablePatches.FLOATING_BLOCKS.replace('.', '/');
+        ClassNode node = PatchTestKit.newClass(name);
+        PatchTestKit.field(node, ACC_PRIVATE | ACC_STATIC, "matrix", "Lorg/joml/Matrix3d;");
+        PatchTestKit.field(node, ACC_PRIVATE | ACC_STATIC, "vector", "Lorg/joml/Vector3d;");
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PRIVATE, "addData", "()V")
+            .getstatic(name, "vector", "Lorg/joml/Vector3d;").op(Opcodes.POP)
+            .getstatic(name, "matrix", "Lorg/joml/Matrix3d;").op(Opcodes.POP)
+            .ret();
+        return PatchTestKit.finish(node);
+    }
+
+    /** {@code MassTracker}'s memo, which asks for the shape in the lambda that fills it. */
+    static ClassNode centerOfMassMemo() {
+        ClassNode node = memo(CENTER_OF_MASS_MEMO);
+        String lambda = "(L" + BLOCK_STATE + ";L" + BLOCK_GETTER + ";I)Ljava/lang/Object;";
+        PatchTestKit.method(node, ACC_PUBLIC, "apply",
+                CENTER_OF_MASS_APPLY.substring("apply".length()))
+            .aload(2).aload(1).iconst(0)
+            .invokestatic(CENTER_OF_MASS_MEMO, "lambda$apply$0", lambda)
+            .returnTop();
+        PatchTestKit.method(node, ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, "lambda$apply$0",
+                lambda)
+            .aload(0).aload(1).getstatic(BLOCK_POS, "ZERO", "L" + BLOCK_POS + ";")
+            .invokevirtual(BLOCK_STATE, "isCollisionShapeFullBlock",
+                "(L" + BLOCK_GETTER + ";L" + BLOCK_POS + ";)Z")
+            .op(Opcodes.POP)
+            .aload(0).aload(1).getstatic(BLOCK_POS, "ZERO", "L" + BLOCK_POS + ";")
+            .invokevirtual(BLOCK_STATE, "getCollisionShape",
+                "(L" + BLOCK_GETTER + ";L" + BLOCK_POS + ";)L" + SHAPE + ";")
+            .returnTop();
         return PatchTestKit.finish(node);
     }
 
@@ -512,6 +722,7 @@ final class SableStandIns {
             CONTAINER);
         PatchTestKit.field(node, ACC_PUBLIC | ACC_STATIC, "system", "L" + PHYSICS_SYSTEM + ";");
         PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, ACC_PUBLIC, "tick", "()V").probe("containerTick").ret();
         PatchTestKit.method(node, ACC_PUBLIC, "getChunkHolder",
             "(L" + CHUNK_POS + ";)L" + PLOT_HOLDER + ";").ret();
         PatchTestKit.method(node, ACC_PUBLIC, "physicsSystem", "()L" + PHYSICS_SYSTEM + ";")

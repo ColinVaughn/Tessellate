@@ -7,7 +7,8 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
-// Doubles the most expensive region's divisor until projected work fits the tick budget.
+// Doubles the most expensive region's divisor until projected work fits the tick budget, and then
+// hands back the budget that left unused.
 // Parallel projection uses max(largest region, total work / worker lanes); serial uses total work.
 // Regions below minThrottleMillis remain unthrottled to avoid reacting to measurement noise.
 public final class RegionThrottle {
@@ -97,7 +98,8 @@ public final class RegionThrottle {
 
         // Most expensive contributor first; re-sorted each pass because doubling changes the order.
         candidates.sort(Comparator.comparingLong(RegionThrottle::contribution).reversed());
-        throttle(all, candidates, projected, budgetNanos, maxDivisor, lanes);
+        throttle(all, new ArrayList<>(candidates), projected, budgetNanos, maxDivisor, lanes);
+        giveBack(all, candidates, budgetNanos, lanes);
     }
 
     private static List<Region> resetAndFindCandidates(Collection<Region> regions,
@@ -132,16 +134,35 @@ public final class RegionThrottle {
         }
     }
 
-    // What this region adds to the cost of an average tick at its current divisor.
+    private static void giveBack(List<Region> all, List<Region> candidates, long budgetNanos,
+                                 int lanes) {
+        long sum = 0L;
+        for (Region region : all) {
+            sum += contribution(region);
+        }
+        for (Region region : candidates) {
+            if (region.tickDivisor() <= 1) {
+                continue;
+            }
+            long own = contribution(region);
+            long left = budgetNanos * lanes - (sum - own);
+            double share = Math.min(1.0, Math.min(budgetNanos, left) / (double) region.costNanos());
+            if (share > region.tickShare()) {
+                region.setTickShare(share);
+                sum += contribution(region) - own;
+            }
+        }
+    }
+
     private static long contribution(Region region) {
-        return region.costNanos() / Math.max(1, region.tickDivisor());
+        return (long) (region.costNanos() * region.tickShare());
     }
 
     // How long an average tick's region work will take.
     //
     // Serially that is the sum. In parallel it is the makespan, estimated as the larger of the
     // biggest single region and the total spread evenly over the lanes. These are the standard lower
-    // bounds, and close enough for a control loop that only has to pick a power-of-two divisor.
+    // bounds, and close enough for a control loop that measures again every tick.
     static long projectedTickNanos(List<Region> regions, int lanes) {
         long sum = 0;
         long largest = 0;

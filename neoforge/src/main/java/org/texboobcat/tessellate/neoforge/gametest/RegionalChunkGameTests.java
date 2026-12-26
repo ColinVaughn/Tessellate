@@ -10,10 +10,20 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BellBlockEntity;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
+import org.texboobcat.tessellate.gametest.CarriedEntityGameTestCases;
+import org.texboobcat.tessellate.gametest.EntityMoveGameTestCases;
+import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
+import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
+import org.texboobcat.tessellate.gametest.PoiGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
+import org.texboobcat.tessellate.gametest.SlowRegionGameTestCases;
 
 import java.util.UUID;
 
@@ -22,6 +32,116 @@ import java.util.UUID;
 public final class RegionalChunkGameTests {
 
     private RegionalChunkGameTests() {
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aMoveIntoAnUnloadedChunkStaysParallel(GameTestHelper helper) {
+        EntityMoveGameTestCases.aMoveIntoAnUnloadedChunkStaysParallel(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 1200, batch = "entityMove")
+    public static void aFastEntityExplodesWhereNothingIsLoaded(GameTestHelper helper) {
+        EntityMoveGameTestCases.aFastEntityExplodesWhereNothingIsLoaded(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aFastEntityLeavesTheLoadedChunks(GameTestHelper helper) {
+        EntityMoveGameTestCases.aFastEntityLeavesTheLoadedChunks(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aFakePlayerIsMadeFarFromLoadedSpawnChunks(GameTestHelper helper) {
+        EntityMoveGameTestCases.aFakePlayerIsMadeFarFromLoadedSpawnChunks(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aCarriedEntityFallsThroughUnloadedChunks(GameTestHelper helper) {
+        EntityMoveGameTestCases.aCarriedEntityFallsThroughUnloadedChunks(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void concretePowderFliesFarWithoutLoadingTheWay(GameTestHelper helper) {
+        EntityMoveGameTestCases.concretePowderFliesFarWithoutLoadingTheWay(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aLongMoveStopsWhereVanillaStopsIt(GameTestHelper helper) {
+        EntityMoveGameTestCases.aLongMoveStopsWhereVanillaStopsIt(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aPassengerFarFromItsVehicleStaysParallel(GameTestHelper helper) {
+        EntityMoveGameTestCases.aPassengerFarFromItsVehicleStaysParallel(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aPetWhoseOwnerIsFarAwayStaysParallel(GameTestHelper helper) {
+        EntityMoveGameTestCases.aPetWhoseOwnerIsFarAwayStaysParallel(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void regionsShareScoresAndAdvancements(GameTestHelper helper) {
+        EntityMoveGameTestCases.regionsShareScoresAndAdvancements(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void regionsShareRandomSequences(GameTestHelper helper) {
+        EntityMoveGameTestCases.regionsShareRandomSequences(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aRegionFindsAStructureWithoutItsChunk(GameTestHelper helper) {
+        EntityMoveGameTestCases.aRegionFindsAStructureWithoutItsChunk(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aMobFarFromWhatItRemembersStaysParallel(GameTestHelper helper) {
+        EntityMoveGameTestCases.aMobFarFromWhatItRemembersStaysParallel(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "carried")
+    public static void anEntityMakesUpForTheTicksItMissed(GameTestHelper helper) {
+        CarriedEntityGameTestCases.anEntityMakesUpForTheTicksItMissed(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "carried")
+    public static void aTeleportedEntityMakesUpForWhatComesAfter(GameTestHelper helper) {
+        CarriedEntityGameTestCases.aTeleportedEntityMakesUpForWhatComesAfter(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "carried")
+    public static void aCancelledTickMovesNothing(GameTestHelper helper) {
+        CarriedEntityGameTestCases.aCancelledTickMovesNothing(helper, cancelled ->
+            NeoForge.EVENT_BUS.addListener((EntityTickEvent.Pre event) -> {
+                if (cancelled.test(event.getEntity())) {
+                    event.setCanceled(true);
+                }
+            }));
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "poi")
+    public static void poiSearchesFarApartRunTogether(GameTestHelper helper) {
+        PoiGameTestCases.searchesFarApartRunTogether(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "poi")
+    public static void poiSearchWhilePointsChange(GameTestHelper helper) {
+        PoiGameTestCases.searchWhilePointsChange(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "player-files")
+    public static void pathsInTheSaveFromManyThreads(GameTestHelper helper) {
+        PlayerFileGameTestCases.pathsInTheSaveFromManyThreads(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "player-files")
+    public static void playersWithTheSameIdShareTheirStats(GameTestHelper helper) {
+        PlayerFileGameTestCases.playersWithTheSameIdShareTheirStats(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "player-files")
+    public static void statsAddedFromManyThreads(GameTestHelper helper) {
+        PlayerFileGameTestCases.statsAddedFromManyThreads(helper);
     }
 
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "redstone-ownership")
@@ -80,6 +200,41 @@ public final class RegionalChunkGameTests {
             helper, RegionalChunkGameTests::makeNegotiatedMockPlayer);
     }
 
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "unowned-work")
+    public static void entityWorkWaitsForRegionsInReach(GameTestHelper helper) {
+        RegionalChunkGameTestCases.entityWorkWaitsForRegionsInReach(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 4800, batch = "unowned-claim")
+    public static void regionWaitsForUnownedBlockEntities(GameTestHelper helper) {
+        RegionalChunkGameTestCases.regionWaitsForUnownedBlockEntities(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 4800, batch = "unowned-piston")
+    public static void movingPistonKeepsItsTimingBesideARunningRegion(GameTestHelper helper) {
+        RegionalChunkGameTestCases.movingPistonKeepsItsTimingBesideARunningRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "missed-turns")
+    public static void periodicBlockEntitiesTakeMissedTurns(GameTestHelper helper) {
+        PeriodicTurnGameTestCases.periodicBlockEntitiesTakeMissedTurns(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "missed-turns")
+    public static void trialSpawnersAndVaultsTakeMissedTurns(GameTestHelper helper) {
+        PeriodicTurnGameTestCases.trialSpawnersAndVaultsTakeMissedTurns(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "missed-turns")
+    public static void trialSpawnerKeepsItsTurnsAcrossStates(GameTestHelper helper) {
+        PeriodicTurnGameTestCases.trialSpawnerKeepsItsTurnsAcrossStates(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 4800, batch = "unowned-tick")
+    public static void unownedBlockEntityPausesBesideARunningRegion(GameTestHelper helper) {
+        RegionalChunkGameTestCases.unownedBlockEntityPausesBesideARunningRegion(helper);
+    }
+
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "player-saves")
     public static void playerSavesWaitForTheirRegion(GameTestHelper helper) {
         RegionalChunkGameTestCases.playerSavesWaitForTheirRegion(
@@ -106,6 +261,367 @@ public final class RegionalChunkGameTests {
     public static void blockEventRouterPreservesOrderDedupAndMainThreadPackets(
             GameTestHelper helper) {
         RegionalChunkGameTestCases.blockEventRouterPreservesOrderDedupAndMainThreadPackets(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void slowBlockEntitiesDoNotHoldUpTheServer(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowBlockEntitiesDoNotHoldUpTheServer(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void slowEntitiesKeepTheirRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowEntitiesKeepTheirRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void playersTickEveryTickInASlowRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickEveryTickInASlowRegion(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void slowScheduledTicksAllRunInOrder(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowScheduledTicksAllRunInOrder(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void slowBlockEventsAllRunInOrder(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowBlockEventsAllRunInOrder(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void slowRegionsMergeAndSplit(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowRegionsMergeAndSplit(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void onlyLinkedRegionsAreWaitedFor(GameTestHelper helper) {
+        SlowRegionGameTestCases.onlyLinkedRegionsAreWaitedFor(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void otherThreadsLeaveRegionsAlone(GameTestHelper helper) {
+        SlowRegionGameTestCases.otherThreadsLeaveRegionsAlone(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.MODE_BATCH,
+        timeoutTicks = 1200)
+    public static void switchingModesEndsAnUnfinishedPass(GameTestHelper helper) {
+        SlowRegionGameTestCases.switchingModesEndsAnUnfinishedPass(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void aRideTicksOnceWhenItsPlayerGetsOff(GameTestHelper helper) {
+        SlowRegionGameTestCases.aRideTicksOnceWhenItsPlayerGetsOff(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.ONE_WORKER_BATCH
+        + "Turns", timeoutTicks = 1200)
+    public static void slowRegionsTakeTurnsOnOneWorker(GameTestHelper helper) {
+        SlowRegionGameTestCases.slowRegionsTakeTurnsOnOneWorker(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.ONE_WORKER_BATCH
+        + "Players", timeoutTicks = 1200)
+    public static void playersTickWhenTheirRegionMakesRoom(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickWhenTheirRegionMakesRoom(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.ONE_WORKER_BATCH
+        + "Busy", timeoutTicks = 1200)
+    public static void playersTickWithoutAFreeWorker(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickWithoutAFreeWorker(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.THROTTLED_BATCH + "Players", timeoutTicks = 1200)
+    public static void playersTickEveryTickInAThrottledRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickEveryTickInAThrottledRegion(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.ONE_WORKER_BATCH
+        + "Needed", timeoutTicks = 1200)
+    public static void aNeededRegionGoesFirst(GameTestHelper helper) {
+        SlowRegionGameTestCases.aNeededRegionGoesFirst(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void delaysAreAsInVanilla(GameTestHelper helper) {
+        SlowRegionGameTestCases.delaysAreAsInVanilla(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void delaysLastWhileRegionsGrowAndShrink(GameTestHelper helper) {
+        SlowRegionGameTestCases.delaysLastWhileRegionsGrowAndShrink(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void aLoadedChunkKeepsItsDelays(GameTestHelper helper) {
+        SlowRegionGameTestCases.aLoadedChunkKeepsItsDelays(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void aTickAcrossTheBorderKeepsItsDelay(GameTestHelper helper) {
+        SlowRegionGameTestCases.aTickAcrossTheBorderKeepsItsDelay(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void aBlockEntityLeavesWithItsChunk(GameTestHelper helper) {
+        SlowRegionGameTestCases.aBlockEntityLeavesWithItsChunk(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void removedBlockEntitiesAreForgotten(GameTestHelper helper) {
+        SlowRegionGameTestCases.removedBlockEntitiesAreForgotten(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void ticksDueTogetherRunInOneTick(GameTestHelper helper) {
+        SlowRegionGameTestCases.ticksDueTogetherRunInOneTick(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.CLOCK_BATCH, timeoutTicks = 3000)
+    public static void workersKnowTheirPhase(GameTestHelper helper) {
+        SlowRegionGameTestCases.workersKnowTheirPhase(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "slowRegionsSitOut",
+        timeoutTicks = 6000)
+    public static void playersTickWhenTheirRegionSitsOut(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickWhenTheirRegionSitsOut(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsLook", timeoutTicks = 3000)
+    public static void aLookAtScheduledTicksStopsTheirRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.aLookAtScheduledTicksStopsTheirRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsMake", timeoutTicks = 6000)
+    public static void whatARegionMakesTicksInItsNextTick(GameTestHelper helper) {
+        SlowRegionGameTestCases.whatARegionMakesTicksInItsNextTick(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsMakeSlow", timeoutTicks = 6000)
+    public static void whatASlowRegionMakesTicksInItsNextTick(GameTestHelper helper) {
+        SlowRegionGameTestCases.whatASlowRegionMakesTicksInItsNextTick(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsMakeMain", timeoutTicks = 6000)
+    public static void whatTheMainThreadMakesKeepsInStep(GameTestHelper helper) {
+        SlowRegionGameTestCases.whatTheMainThreadMakesKeepsInStep(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsMakeLoaded", timeoutTicks = 6000)
+    public static void aNewBlockEntityIsLoadedBeforeItTicks(GameTestHelper helper) {
+        SlowRegionGameTestCases.aNewBlockEntityIsLoadedBeforeItTicks(helper, (pos, onLoad) ->
+            new BellBlockEntity(pos, Blocks.BELL.defaultBlockState()) {
+                @Override
+                public void onLoad() {
+                    super.onLoad();
+                    onLoad.run();
+                }
+            });
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsMakeStop", timeoutTicks = 6000)
+    public static void aStoppedRegionGoesOnInTheSameTick(GameTestHelper helper) {
+        SlowRegionGameTestCases.aStoppedRegionGoesOnInTheSameTick(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.THROTTLED_BATCH + "Slices", timeoutTicks = 6000)
+    public static void aThrottledRegionLeavesNothingOut(GameTestHelper helper) {
+        SlowRegionGameTestCases.aThrottledRegionLeavesNothingOut(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "slowRegionsRide",
+        timeoutTicks = 3000)
+    public static void aRegionWithASlowRideGetsOn(GameTestHelper helper) {
+        SlowRegionGameTestCases.aRegionWithASlowRideGetsOn(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.DUE_BATCH, timeoutTicks = 3000)
+    public static void dueTicksWaitUntilTheirChunkTicksAgain(GameTestHelper helper) {
+        SlowRegionGameTestCases.dueTicksWaitUntilTheirChunkTicksAgain(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.DUE_BATCH, timeoutTicks = 3000)
+    public static void dueTicksWaitInAChunkThatStaysInItsRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.dueTicksWaitInAChunkThatStaysInItsRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.DUE_BATCH, timeoutTicks = 3000)
+    public static void dueTicksKeepTheirTimeWhenRegionsSplit(GameTestHelper helper) {
+        SlowRegionGameTestCases.dueTicksKeepTheirTimeWhenRegionsSplit(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerAsksForTheScheduledTicksOfAnotherRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerAsksForTheScheduledTicksOfAnotherRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerSearchesCopiesBetweenRegions(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerSearchesCopiesBetweenRegions(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerFindsEntitiesInAnotherRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerFindsEntitiesInAnotherRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerMovesAnEntityIntoAnotherRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerMovesAnEntityIntoAnotherRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void anEntityRemovedWhileItMovesStaysGone(GameTestHelper helper) {
+        SlowRegionGameTestCases.anEntityRemovedWhileItMovesStaysGone(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerLoadsAChunkThatIsOnlyInMemory(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerLoadsAChunkThatIsOnlyInMemory(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aChunkIsNotUnloadedInTheMiddleOfItsTick(GameTestHelper helper) {
+        SlowRegionGameTestCases.aChunkIsNotUnloadedInTheMiddleOfItsTick(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aWorkerGetsAChunkThatIsNotLoaded(GameTestHelper helper) {
+        SlowRegionGameTestCases.aWorkerGetsAChunkThatIsNotLoaded(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.ASK_BATCH, timeoutTicks = 3000)
+    public static void aBarrierWorkerGetsAChunkThatIsNotLoaded(GameTestHelper helper) {
+        SlowRegionGameTestCases.aBarrierWorkerGetsAChunkThatIsNotLoaded(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.DUE_BATCH, timeoutTicks = 3000)
+    public static void anUnloadedChunkKeepsItsDelays(GameTestHelper helper) {
+        SlowRegionGameTestCases.anUnloadedChunkKeepsItsDelays(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = SlowRegionGameTestCases.DUE_BATCH, timeoutTicks = 3000)
+    public static void regionsNumberTheirTicksOneByOne(GameTestHelper helper) {
+        SlowRegionGameTestCases.regionsNumberTheirTicksOneByOne(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsSetBack", timeoutTicks = 3000)
+    public static void ticksGoOnWhenTheTimeIsSetBack(GameTestHelper helper) {
+        SlowRegionGameTestCases.ticksGoOnWhenTheTimeIsSetBack(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "slowRegionsEvents",
+        timeoutTicks = 3000)
+    public static void blockEventsThatHaveToWaitHoldNothingUp(GameTestHelper helper) {
+        SlowRegionGameTestCases.blockEventsThatHaveToWaitHoldNothingUp(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air",
+        batch = "slowRegionsSearch", timeoutTicks = 8000)
+    public static void mobsDoNotSearchMoreOftenInASlowRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.mobsDoNotSearchMoreOftenInASlowRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "slowRegionsTraveller", timeoutTicks = 1200)
+    public static void playersTickWhileTheyTravel(GameTestHelper helper) {
+        SlowRegionGameTestCases.playersTickWhileTheyTravel(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.ONE_WORKER_BATCH
+        + "Flood", timeoutTicks = 1200)
+    public static void aFloodOfScheduledTicksKeepsMoving(GameTestHelper helper) {
+        SlowRegionGameTestCases.aFloodOfScheduledTicksKeepsMoving(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void redstoneStaysInStepInASlowRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.redstoneStaysInStepInASlowRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void redstoneStaysInStepWhenRegionsMergeAndSplit(GameTestHelper helper) {
+        SlowRegionGameTestCases.redstoneStaysInStepWhenRegionsMergeAndSplit(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void aDelayCountsTheTicksOfItsRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.aDelayCountsTheTicksOfItsRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.THROTTLED_BATCH,
+        timeoutTicks = 1200)
+    public static void pistonsStayInStepInAThrottledRegion(GameTestHelper helper) {
+        SlowRegionGameTestCases.pistonsStayInStepInAThrottledRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = SlowRegionGameTestCases.BATCH,
+        timeoutTicks = 1200)
+    public static void aLateRegionStartsBetweenServerTicks(GameTestHelper helper) {
+        SlowRegionGameTestCases.aLateRegionStartsBetweenServerTicks(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "entityMove")
+    public static void aPathMayEndWhileABlockChangeReadsIt(GameTestHelper helper) {
+        EntityMoveGameTestCases.aPathMayEndWhileABlockChangeReadsIt(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "poi")
+    public static void theDistanceToAVillageFollowsThePoints(GameTestHelper helper) {
+        PoiGameTestCases.theDistanceToAVillageFollowsThePoints(helper);
     }
 
     private static ServerPlayer makeNegotiatedMockPlayer(ServerLevel level, String name) {

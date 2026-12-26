@@ -182,8 +182,8 @@ public final class TessellateCommand {
         lines.add(String.format(
             "  blockentities: scoped=%s, %.3f ms grouping, %d orphan(s)",
             Config.scopedBlockEntityTicking,
-            index.lastBlockEntityGroupNanos() / 1_000_000.0,
-            index.orphanBlockEntityCount()));
+            index.blockEntities().lastGroupNanos() / 1_000_000.0,
+            index.blockEntities().orphanCount()));
 
         lines.add(String.format(
             "  throttle: %s, budget floor %.1f ms, %d region(s) throttled",
@@ -193,9 +193,10 @@ public final class TessellateCommand {
 
         lines.add(String.format(
             "  parallel: %d region(s) dispatched, %d still busy (skipped), "
-                + "%d unavailable-chunk miss(es)",
+                + "%d behind (finishing an earlier tick), %d unavailable-chunk miss(es)",
             index.lastParallelRegions(),
             index.lastSkippedRegions(),
+            index.lastUnfinishedRegions(),
             RegionTracker.unavailableChunks()));
 
         int shown = 0;
@@ -222,11 +223,11 @@ public final class TessellateCommand {
         int blockEntities = state == null ? 0 : state.blockEntityCount();
         lines.add(String.format(
             "  region#%d: %d section(s), %d entity(s) %.3f ms, %d blockentity(s) %.3f ms, "
-                + "1/%d rate (%.1f TPS), near [%d, %d], last %s",
+                + "%.0f%% rate (%.1f TPS), near [%d, %d], last %s",
             region.id(), region.sectionCount(),
             entities, region.lastTickNanos() / 1_000_000.0,
             blockEntities, region.lastBlockEntityNanos() / 1_000_000.0,
-            region.tickDivisor(), 20.0 / region.tickDivisor(),
+            100.0 * region.tickShare(), 20.0 * region.pace() * region.tickShare(),
             blockX, blockZ, region.lastThreadName()));
     }
 
@@ -432,8 +433,9 @@ public final class TessellateCommand {
                 chunk.getMinBlockX(), chunk.getMinBlockZ(), 16, 2, y);
         }
         player.displayClientMessage(Component.literal(String.format(
-            "Tessellate | region #%d | last worker T%d (pooled) | chunk [%d, %d] | rate 1/%d",
-            region.id(), region.lastWorkerIndex(), chunk.x, chunk.z, region.tickDivisor())), true);
+            "Tessellate | region #%d | last worker T%d (pooled) | chunk [%d, %d] | rate %.0f%%",
+            region.id(), region.lastWorkerIndex(), chunk.x, chunk.z,
+            100.0 * region.tickShare())), true);
     }
 
     private static RegionVisualizationPayload visualizationSnapshot(LevelRegionIndex index,

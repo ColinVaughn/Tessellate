@@ -1,8 +1,11 @@
 package org.texboobcat.tessellate.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.core.Holder;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -29,14 +32,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
+import org.texboobcat.tessellate.region.SharedPlayerList;
+import org.texboobcat.tessellate.region.ConcurrentInt2ObjectMap;
 import org.texboobcat.tessellate.region.ConcurrentPathTypeCache;
 import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.RegionTracker;
+import org.texboobcat.tessellate.region.RegionTurn;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.RegionalBlockEvents;
 import org.texboobcat.tessellate.region.RegionalLevelTicks;
 
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -89,6 +97,16 @@ public abstract class ServerLevelMixin {
     @Mutable
     private Set<Mob> navigatingMobs;
 
+    @Shadow
+    @Final
+    @Mutable
+    private List<ServerPlayer> players;
+
+    @Shadow
+    @Final
+    @Mutable
+    private Int2ObjectMap<?> dragonParts;
+
     @Unique
     private final ThreadLocal<Boolean> tessellate$updatingNavigations =
         ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -99,6 +117,9 @@ public abstract class ServerLevelMixin {
         // A callback from one idle region can run on the main thread while another region
         // scans this level-wide set after a block update.
         this.navigatingMobs = ConcurrentHashMap.newKeySet();
+        // Mobs look for players, and NeoForge for parts of large entities, in every tick.
+        this.players = new SharedPlayerList<>();
+        this.dragonParts = new ConcurrentInt2ObjectMap<>();
         if (Config.regionsEnabled) {
             ServerLevel self = (ServerLevel) (Object) this;
             this.blockTicks = new RegionalLevelTicks<>(
@@ -213,10 +234,11 @@ public abstract class ServerLevelMixin {
             cir.setReturnValue(true);
             return;
         }
+        RegionTurn.madeEntity(entity);
         if (!Config.shardEntityStorage || !RegionWorkers.isWorkerThread()) {
             return;
         }
-        org.texboobcat.tessellate.region.DeferredMainThreadWork.defer(
+        org.texboobcat.tessellate.region.DeferredMainThreadWork.deferNew(
             org.texboobcat.tessellate.region.MainThreadBoundaries.Boundary.ENTITY_LIFECYCLE,
             () -> self.addFreshEntity(entity));
         cir.setReturnValue(true);
@@ -267,15 +289,17 @@ public abstract class ServerLevelMixin {
             maxAllowedTicks);
     }
 
+    // Returns false if the region had to stop before all of them had run.
     @Unique
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private void tessellate$measureScheduled(LevelTicks ticks, long gameTime, int budget,
-                                          BiConsumer ticker) {
+    private boolean tessellate$measureScheduled(LevelTicks ticks, long gameTime, int budget,
+                                             BiConsumer ticker) {
         PhaseStats.Phase domain = ticks == this.blockTicks
             ? PhaseStats.Phase.SCHEDULED_BLOCK_TICKS
             : PhaseStats.Phase.SCHEDULED_FLUID_TICKS;
         PhaseStats.measure(PhaseStats.Phase.SCHEDULED_TICKS,
             () -> PhaseStats.measure(domain, () -> ticks.tick(gameTime, budget, ticker)));
+        return !(ticks instanceof RegionalLevelTicks regional) || regional.finishedTick();
     }
 
     @WrapMethod(method = "runBlockEvents")
@@ -289,13 +313,13 @@ public abstract class ServerLevelMixin {
         // Drain anything queued before RegionTracker saw the level. Normal runtime events never
         // enter vanilla's private set once the index exists.
         original.call();
-        Runnable drain = index.blockEvents()::drainCurrent;
-        if (!index.blockEvents().regionalRouting()) {
-            drain.run();
+        RegionalBlockEvents events = index.blockEvents();
+        if (!events.regionalRouting()) {
+            events.drainCurrent();
         } else if (index.usesFullRegionTick()) {
-            index.captureBlockEventDrain(drain);
+            index.captureBlockEventDrain(events::drainCurrent);
         } else {
-            index.runPerRegionThenUnbound(drain);
+            index.runPerRegionThenUnbound(events::drainCurrent);
         }
     }
 
@@ -316,6 +340,14 @@ public abstract class ServerLevelMixin {
         }
         original.call(area);
         index.blockEvents().clearArea(area);
+    }
+
+    // A sticky piston asks this when its signal ends, to decide whether it lets go of a block that is
+    // still on its way. Regions are not in step with the level.
+    @ModifyReturnValue(method = "isHandlingTick", at = @At("RETURN"))
+    private boolean tessellate$phaseOfRegion(boolean levelTicksBlocks) {
+        return RegionWorkers.isTickingBlocks()
+            || levelTicksBlocks && !RegionWorkers.isWorkerThread();
     }
 
     @Redirect(

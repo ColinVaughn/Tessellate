@@ -35,7 +35,7 @@ REGION_RE = re.compile(
     r"region#(?P<id>\d+): (?P<sections>\d+) section\(s\), "
     r"(?P<entities>\d+) entity\(s\) (?P<entity_ms>[\d.]+) ms, "
     r"(?P<blockentities>\d+) blockentity\(s\) (?P<be_ms>[\d.]+) ms, "
-    r"1/(?P<divisor>\d+) rate \((?P<tps>[\d.]+) TPS\), "
+    r"(?P<rate>\d+)% rate \((?P<tps>[\d.]+) TPS\), "
     r"near \[(?P<x>-?\d+), (?P<z>-?\d+)\]")
 
 THROTTLE_RE = re.compile(
@@ -148,7 +148,7 @@ def parse(text):
                 "entity_ms": float(reg.group("entity_ms")),
                 "blockentities": int(reg.group("blockentities")),
                 "be_ms": float(reg.group("be_ms")),
-                "divisor": int(reg.group("divisor")),
+                "rate": int(reg.group("rate")),
                 "tps": float(reg.group("tps")),
                 "x": int(reg.group("x")),
                 "z": int(reg.group("z")),

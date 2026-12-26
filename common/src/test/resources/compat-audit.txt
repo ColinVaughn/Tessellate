@@ -23,9 +23,9 @@ fabric   sable b3CbW3Gw 1.2.1
 neoforge sable ADGYo8vU 1.2.1
 fabric   sable EV0eDTeG 1.2.2
 neoforge sable 3FMsUjO4 1.2.2
-fabric   sable DyhD0X0t 2.0.0 expect-fail=sable.rapier-pipeline.worker-neighbor-reads # sable_rapier shipped with unmapped Mojang names
+fabric   sable DyhD0X0t 2.0.0 expect-fail=sable.rapier-pipeline.worker-neighbor-reads,sable.rapier-pipeline.skip-unseen-changes # sable_rapier shipped with unmapped Mojang names
 neoforge sable NGuyFOeE 2.0.0
-fabric   sable Zkc9s9Dm 2.0.1 expect-fail=sable.rapier-pipeline.worker-neighbor-reads # sable_rapier shipped with unmapped Mojang names
+fabric   sable Zkc9s9Dm 2.0.1 expect-fail=sable.rapier-pipeline.worker-neighbor-reads,sable.rapier-pipeline.skip-unseen-changes # sable_rapier shipped with unmapped Mojang names
 neoforge sable znvYZcVX 2.0.1
 fabric   sable qxQsW4zR 2.0.2
 neoforge sable 6PfAtJN1 2.0.2
@@ -37,6 +37,8 @@ fabric   sable e11C0I1A 2.0.5
 neoforge sable U678xqle 2.0.5
 fabric   sable OLG7vDD6 2.0.6
 neoforge sable fg9dTRz9 2.0.6
+fabric   sable JcgnYljs 2.0.7
+neoforge sable vmXpTRHT 2.0.7
 
 # Jade: jade.BlockAccessorImplMixin, jade.EntityAccessorImplMixin
 neoforge jade S2SDGdBv 15.6.0+neoforge
@@ -177,3 +179,7 @@ neoforge simple-voice-chat 1xbK8gcD 1.21.1-2.6.28
 
 # Hunger Strike (mod id hungerstrike): hungerstrike.ExtendedPlayerMixin. NeoForge only.
 neoforge hunger-strike xoDiG9Dt 9.0.0
+
+# Create (mod id create): CreatePatches and the create.* mixins. NeoForge only. Its jar holds
+# catnip, whose WorldAttached one of them targets.
+neoforge create UjX6dr61 6.0.10

@@ -4,10 +4,17 @@
   "package": "org.texboobcat.tessellate.neoforge.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "PlayerListViewMixin",
     "BlockDropCaptureMixin",
+    "BlockSnapshotBlockMixin",
+    "BlockSnapshotCommonHooksMixin",
+    "BlockSnapshotLevelChunkMixin",
+    "BlockSnapshotLevelMixin",
     "CapabilityListenerHolderMixin",
+    "EntityChunkLoadMixin",
     "NeoForgeLevelMixin",
     "PersistentEntityCallbackMixin",
+    "SectionStorageMixin",
     "ServerLevelCapabilityInvalidationMixin"
   ],
   "client": [],

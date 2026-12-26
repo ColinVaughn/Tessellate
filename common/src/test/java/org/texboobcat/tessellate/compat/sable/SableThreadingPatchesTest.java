@@ -242,6 +242,72 @@ class SableThreadingPatchesTest {
         assertTrue(Probe.hits().stream().allMatch(hit -> hit.thread() == worker));
     }
 
+    @Test
+    void aVelocityChangeCountsOnceWhicheverThreadMakesIt() throws Throwable {
+        Object pipeline = bodyPipeline();
+        Object body = body(pipeline, false);
+        Vector3d read = new Vector3d();
+        Runnable readsVelocity = () -> SableHooks.linearVelocity(pipeline, body, read);
+
+        onWorker(() -> {
+            speedUp(pipeline, body);
+            readsVelocity.run();
+        });
+        assertEquals(new Vector3d(1, 0, 0), read, "still in the worker's batch");
+        onWorker(readsVelocity);
+        assertEquals(new Vector3d(1, 0, 0), read, "made by the worker");
+
+        speedUp(pipeline, body);
+        onWorker(readsVelocity);
+        assertEquals(new Vector3d(2, 0, 0), read, "made by the main thread");
+
+        // Handed over, and made by the main thread.
+        WorkerBatch.enterExclusive(pipeline);
+        onWorker(() -> speedUp(pipeline, body));
+        WorkerBatch.exitExclusive(pipeline);
+        onWorker(readsVelocity);
+        assertEquals(new Vector3d(3, 0, 0), read);
+        assertEquals(3, probed().size(), "the engine got each once");
+    }
+
+    private static void speedUp(Object pipeline, Object body) {
+        try {
+            PatchTestKit.invoke(pipeline.getClass(), "addLinearAndAngularVelocity", pipeline, body,
+                new Vector3d(1, 0, 0), new Vector3d());
+        } catch (Throwable t) {
+            throw new AssertionError(t);
+        }
+    }
+
+    private static Object body(Object pipeline, boolean removed) throws Throwable {
+        ClassNode node = PatchTestKit.newClass("test/Body", SableStandIns.BODY);
+        PatchTestKit.defaultConstructor(node);
+        PatchTestKit.method(node, Opcodes.ACC_PUBLIC, "isRemoved", "()Z").iconst(removed ? 1 : 0)
+            .returnTop();
+        PatchTestKit.StandInLoader loader =
+            (PatchTestKit.StandInLoader) pipeline.getClass().getClassLoader();
+        loader.add(PatchTestKit.finish(node));
+        return PatchTestKit.construct(loader.load("test.Body"));
+    }
+
+    @Test
+    void aWorkersPushIsDroppedWhenTheSubLevelIsGoneBeforeItIsMade() throws Throwable {
+        Object pipeline = bodyPipeline();
+        Object gone = body(pipeline, true);
+
+        onWorker(() -> {
+            try {
+                PatchTestKit.invoke(pipeline.getClass(), "applyImpulse", pipeline, gone,
+                    new Vector3d(), new Vector3d());
+                PatchTestKit.invoke(pipeline.getClass(), "wakeUp", pipeline, (Object) null);
+            } catch (Throwable t) {
+                throw new AssertionError(t);
+            }
+        });
+
+        assertEquals(List.of("wakeUp:true"), probed());
+    }
+
     // ---- sable.voxel-memo.* ----
 
     @Test
@@ -491,12 +557,106 @@ class SableThreadingPatchesTest {
         tick.instructions.insert(first);
         PatchRecord record = PatchTestKit.patch(SERIALIZE_BLOCK_CHANGES).apply(node);
         PatchTestKit.assertApplied(record);
+        PatchTestKit.assertApplied(
+            PatchTestKit.patch("sable.physics-system.worker-objects").apply(node));
         PatchTestKit.StandInLoader loader = SableStandIns.loader(node);
         PatchTestKit.verify(node, loader);
         Class<?> type = loader.load(PHYSICS_SYSTEM);
         Object system = PatchTestKit.construct(type, (Object) null);
         assertNotNull(system);
         return system;
+    }
+
+    // ---- sable.rapier-pipeline.worker-velocities ----
+
+    @Test
+    void aWorkerReadsAVelocityWithoutEnteringThePhysicsEngine() throws Throwable {
+        ClassNode node = SableStandIns.rapierPipeline();
+        PatchTestKit.assertApplied(PatchTestKit.patch(SablePatches.WORKER_VELOCITIES).apply(node));
+        PatchTestKit.StandInLoader loader = SableStandIns.loader(node);
+        PatchTestKit.verify(node, loader);
+        Object pipeline = PatchTestKit.construct(loader.load(node.name), (Object) null);
+        ClassNode shipType = PatchTestKit.newClass("testmod/Ship", SableStandIns.BODY);
+        // Another mod's body need not be a public class.
+        shipType.access &= ~Opcodes.ACC_PUBLIC;
+        PatchTestKit.defaultConstructor(shipType);
+        PatchTestKit.method(shipType, Opcodes.ACC_PUBLIC, "isRemoved", "()Z")
+            .iconst(0).returnTop();
+        loader.add(PatchTestKit.finish(shipType));
+        Object ship = PatchTestKit.construct(loader.load(shipType.name));
+
+        SableHooks.recordVelocities(pipeline, List.of(ship));
+        assertEquals(List.of("getLinearVelocity:true", "getAngularVelocity:true"), probed(),
+            "the main thread asks the engine");
+        Probe.reset();
+
+        onWorker(() -> {
+            try {
+                for (String getter : List.of("getLinearVelocity", "getAngularVelocity")) {
+                    Vector3d into = new Vector3d(1, 2, 3);
+                    assertSame(into, PatchTestKit.invoke(pipeline.getClass(), getter, pipeline,
+                        ship, into));
+                    assertEquals(new Vector3d(), into);
+                }
+            } catch (Throwable t) {
+                throw new AssertionError(t);
+            }
+        });
+        assertEquals(List.of(), probed());
+    }
+
+    // ---- sable.physics-system.worker-objects ----
+
+    @Test
+    void aWorkerAddsAndRemovesObjectsUnderTheSystemsLock() throws Throwable {
+        Object system = steppingSystem();
+
+        PatchTestKit.invoke(system.getClass(), "addObject", system, (Object) null);
+        assertEquals(List.of("addObject:false"), probed(), "off a worker, as written");
+        Probe.reset();
+
+        onWorker(() -> {
+            try {
+                PatchTestKit.invoke(system.getClass(), "addObject", system, (Object) null);
+                PatchTestKit.invoke(system.getClass(), "removeObject", system, (Object) null);
+            } catch (Throwable t) {
+                throw new AssertionError(t);
+            }
+        });
+        assertEquals(List.of("addObject:true", "removeObject:true"), probed());
+    }
+
+    // ---- sable.rapier-natives.serialize-calls ----
+
+    @Test
+    void everyNativeMethodButTheStepIsSynchronized() {
+        assertOnlyTheStepIsNotSynchronized(SableStandIns.rapierNatives("I"));
+        // Sable 2.0 and later.
+        assertOnlyTheStepIsNotSynchronized(SableStandIns.rapierNatives("J"));
+    }
+
+    private static void assertOnlyTheStepIsNotSynchronized(ClassNode node) {
+        PatchTestKit.assertApplied(
+            PatchTestKit.patch(SablePatches.SERIALIZE_NATIVE_CALLS).apply(node));
+
+        assertEquals(List.of("tick", "createSubLevel", "newVoxelCollider", "dispose"),
+            synchronizedMethods(node));
+    }
+
+    @Test
+    void aLibraryThatIsNeitherIsRefused() {
+        ClassNode node = SableStandIns.rapierNatives("I");
+        node.methods.removeIf(method -> method.name.equals("step"));
+
+        PatchTestKit.assertFailed(
+            PatchTestKit.patch(SablePatches.SERIALIZE_NATIVE_CALLS).apply(node));
+        assertEquals(List.of(), synchronizedMethods(node));
+    }
+
+    private static List<String> synchronizedMethods(ClassNode node) {
+        return node.methods.stream()
+            .filter(method -> (method.access & Opcodes.ACC_SYNCHRONIZED) != 0)
+            .map(method -> method.name).toList();
     }
 
     private static Object bodyPipeline() throws Throwable {

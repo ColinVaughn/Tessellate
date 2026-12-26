@@ -4,7 +4,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.api.TessellateApi;
@@ -15,7 +14,7 @@ import java.util.function.Consumer;
 /** Internal routing for whole-tick compatibility fallbacks. */
 public final class CompatibilityTicks {
 
-    private static final Object ENTITY_TICK_LOCK = new Object();
+    private static final TickLock ENTITY_TICK_LOCK = new TickLock();
     private static volatile boolean remoteEntitySerialization;
 
     private CompatibilityTicks() {
@@ -25,33 +24,51 @@ public final class CompatibilityTicks {
     public static void tickEntity(Entity entity, Consumer<Entity> consumer) {
         if (RegionWorkers.isWorkerThread()
             && TessellateApi.requiresMainThreadEntityTick(entity.getType())) {
-            DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY,
-                () -> serializedEntityTick(entity, consumer));
+            RegionTurn.deferTick(entity, () -> serializedEntityTick(entity, consumer));
             return;
         }
         serializedEntityTick(entity, consumer);
     }
 
+    /** Whether a worker may wait for the entity tick of another region. */
+    public static boolean serializesEntityTicks() {
+        return Config.serializeEntityTicks || remoteEntitySerialization;
+    }
+
     private static void serializedEntityTick(Entity entity, Consumer<Entity> consumer) {
-        if (!Config.serializeEntityTicks && !remoteEntitySerialization) {
+        if (!serializesEntityTicks()) {
             acceptEntityTick(entity, consumer);
             return;
         }
-        synchronized (ENTITY_TICK_LOCK) {
-            acceptEntityTick(entity, consumer);
+        awaitRegionsBeforeLocking();
+        ENTITY_TICK_LOCK.run(() -> acceptEntityTick(entity, consumer));
+    }
+
+    // The main thread can wait for a region while it ticks an entity, and that region's worker may
+    // want the lock. Only the main thread starts regions, so once none runs none will until it is
+    // done.
+    private static void awaitRegionsBeforeLocking() {
+        if (!RegionWorkers.isWorkerThread()) {
+            RegionWorkers.awaitAsyncTasks();
         }
     }
 
     private static void acceptEntityTick(Entity entity, Consumer<Entity> consumer) {
+        boolean worker = RegionWorkers.isWorkerThread();
+        Entity outer = worker ? MissingChunks.ticking(entity) : null;
         try {
             consumer.accept(entity);
         } catch (RuntimeException | Error failure) {
-            if (RegionWorkers.isWorkerThread()) {
+            if (worker) {
                 String entityTypeId = BuiltInRegistries.ENTITY_TYPE.getKey(
                     entity.getType()).toString();
                 throw entityTickFailure(entityTypeId, failure);
             }
             throw failure;
+        } finally {
+            if (worker) {
+                MissingChunks.ticking(outer);
+            }
         }
     }
 
@@ -88,15 +105,14 @@ public final class CompatibilityTicks {
     }
 
     static void runEntityTick(Runnable tick) {
-        if (!Config.serializeEntityTicks && !remoteEntitySerialization) {
+        if (!serializesEntityTicks()) {
             tick.run();
             return;
         }
+        awaitRegionsBeforeLocking();
         // A single lock is intentionally global because compatibility state may be shared by
         // unrelated entity types and regions.
-        synchronized (ENTITY_TICK_LOCK) {
-            tick.run();
-        }
+        ENTITY_TICK_LOCK.run(tick);
     }
 
     static boolean deferEntity(EntityType<?> type, Runnable tick) {
@@ -108,12 +124,12 @@ public final class CompatibilityTicks {
         return true;
     }
 
-    public static boolean deferBlockEntity(BlockEntityType<?> type, Runnable tick) {
+    public static boolean deferBlockEntity(BlockEntity blockEntity, Runnable tick) {
         if (!RegionWorkers.isWorkerThread()
-            || !TessellateApi.requiresMainThreadBlockEntityTick(type)) {
+            || !TessellateApi.requiresMainThreadBlockEntityTick(blockEntity.getType())) {
             return false;
         }
-        DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY, tick);
+        RegionTurn.deferTick(blockEntity, tick);
         return true;
     }
 

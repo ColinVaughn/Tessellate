@@ -49,7 +49,7 @@ import static org.texboobcat.tessellate.compat.patch.CompatModuleContract.value;
  */
 class SablePatchesContractTest {
 
-    private static final String VERSIONS = "[1.0.4,2.0.6]";
+    private static final String VERSIONS = "[1.0.4,2.0.7]";
     private static final String TABLE = "org.texboobcat.tessellate.compat.sable.SableSymbols";
     private static final String ANCHOR = "org.texboobcat.tessellate.compat.mixin.SableAnchorMixin";
 
@@ -84,6 +84,40 @@ class SablePatchesContractTest {
             "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
         patches.put("sable.rapier-pipeline.worker-body-changes",
             "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
+        patches.put("sable.rapier-pipeline.worker-velocities",
+            "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
+        patches.put("sable.rapier-natives.serialize-calls",
+            "dev.ryanhcode.sable.physics.impl.rapier.Rapier3D");
+        patches.put("sable.sub-level-container.lease-regions",
+            "dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer");
+        patches.put("sable.sub-level-container.record-velocities",
+            "dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer");
+        patches.put("sable.rapier-pipeline.lease-for-handles",
+            "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
+        patches.put("sable.physics-system.worker-objects",
+            "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem");
+        patches.put("sable.assembly-helper.lease-regions",
+            "dev.ryanhcode.sable.api.SubLevelAssemblyHelper");
+        patches.put("sable.level-plot.main-thread-chunks",
+            "dev.ryanhcode.sable.sublevel.plot.LevelPlot");
+        patches.put("sable.sub-level.split-of-removed",
+            "dev.ryanhcode.sable.sublevel.ServerSubLevel");
+        patches.put("sable.serializer.save-of-removed",
+            "dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer");
+        patches.put("sable.physics-system.skip-removed-sub-levels",
+            "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem");
+        patches.put("sable.rapier-pipeline.skip-unseen-changes",
+            "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
+        patches.put("sable.rapier-pipeline.worker-pose-buffer",
+            "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline");
+        patches.put("sable.mass-tracker.synchronized-inertia",
+            "dev.ryanhcode.sable.api.physics.mass.MassTracker");
+        patches.put("sable.mass-tracker.center-of-mass-memo",
+            "dev.ryanhcode.sable.api.physics.mass.MassTracker$1");
+        patches.put("sable.floating-blocks.worker-scratch",
+            "dev.ryanhcode.sable.physics.floating_block.FloatingBlockData");
+        patches.put("sable.entity-collision.limit-to-blocks",
+            "dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision");
         return patches;
     }
 
@@ -127,6 +161,8 @@ class SablePatchesContractTest {
         assertEquals("dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
             SablePatches.SUB_LEVEL_CONTAINER);
         assertEquals("sable.plot-chunks.worker-resolver", SableCompat.PLOT_RESOLVER_ID);
+        assertEquals("sable.sub-levels.region-links", SableCompat.REGION_LINKS_ID);
+        assertEquals("sable.sub-levels.carry-late-entities", SableCompat.CARRY_ID);
         assertEquals("dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
             SablePlotChunks.CONTAINER);
     }
@@ -183,6 +219,17 @@ class SablePatchesContractTest {
             "memoCollisionShape", memoQuery + shape, false));
         expected.put("hookMemoIsCollisionShapeFullBlock", new MemberRef(Opcodes.INVOKESTATIC,
             hooks, "memoIsCollisionShapeFullBlock", memoQuery + "Z", false));
+        expected.put("hookAddObject", new MemberRef(Opcodes.INVOKESTATIC, hooks, "addObject",
+            "(Ljava/lang/Object;Ljava/lang/Object;)Z", false));
+        expected.put("hookRemoveObject", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "removeObject", "(Ljava/lang/Object;Ljava/lang/Object;)Z", false));
+        expected.put("hookConcurrentSet", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "concurrentSet", "()Ljava/util/Set;", false));
+        expected.put("hookSkipUnseenChange", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "skipUnseenChange", "(Ljava/lang/Object;Lnet/minecraft/core/SectionPos;"
+            + "Lnet/minecraft/world/level/chunk/LevelChunkSection;III"
+            + "Lnet/minecraft/world/level/block/state/BlockState;"
+            + "Lnet/minecraft/world/level/block/state/BlockState;)Z", false));
         expected.put("hookEnterPhysicsStep", new MemberRef(Opcodes.INVOKESTATIC, hooks,
             "enterPhysicsStep", "(Ljava/lang/Object;)V", false));
         expected.put("hookExitPhysicsStep", new MemberRef(Opcodes.INVOKESTATIC, hooks,
@@ -213,6 +260,39 @@ class SablePatchesContractTest {
         expected.put("hookDeferWakeUp", new MemberRef(Opcodes.INVOKESTATIC, hooks,
             "deferWakeUp", body + ")Z", false));
 
+        expected.put("hookHandleAdded", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "handleAdded", "(Ljava/lang/Object;)V", false));
+        expected.put("hookRecordVelocities", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "recordVelocities", "(Ljava/lang/Object;)V", false));
+        expected.put("hookLinearVelocity", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "linearVelocity", body + "Lorg/joml/Vector3d;)Z", false));
+        expected.put("hookAngularVelocity", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "angularVelocity", body + "Lorg/joml/Vector3d;)Z", false));
+        expected.put("hookLeaseLinkedRegions", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "leaseLinkedRegions", "(Ljava/lang/Object;)V", false));
+        expected.put("hookUpdateLinks", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "updateLinks", "(Ljava/lang/Object;)V", false));
+        expected.put("hookLeaseMovedBlocks", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "leaseMovedBlocks", "(Lnet/minecraft/server/level/ServerLevel;Ljava/lang/Object;"
+            + "Ljava/lang/Iterable;)Z", false));
+        expected.put("hookNewPlotChunk", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "newPlotChunk", "(Ljava/lang/Object;Lnet/minecraft/world/level/ChunkPos;)V", false));
+        expected.put("hookSplitSubLevel", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "splitSubLevel", "(Ljava/lang/Object;)V", false));
+        String velocity = "(Ljava/lang/Object;Lorg/joml/Vector3d;)Lorg/joml/Vector3d;";
+        expected.put("hookSavedLinearVelocity", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "savedLinearVelocity", velocity, false));
+        expected.put("hookSavedAngularVelocity", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "savedAngularVelocity", velocity, false));
+        expected.put("hookSkipRemoved", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "skipRemoved", body + pos + state + state + "Z)Z", false));
+
+        expected.put("blocksBetween", new MemberRef(Opcodes.INVOKESTATIC,
+            "net/minecraft/core/BlockPos", "betweenClosed", "(Lnet/minecraft/core/BlockPos;"
+            + "Lnet/minecraft/core/BlockPos;)Ljava/lang/Iterable;", false));
+        expected.put("hookCollisionBlocks", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "collisionBlocks", "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
+            + "Ljava/lang/Object;)Ljava/lang/Iterable;", false));
         assertEquals(expected, SymbolTable.of(TABLE).all());
     }
 
@@ -256,14 +336,39 @@ class SablePatchesContractTest {
                 + "Lorg/joml/Vector3dc;)Z",
             "deferTeleport(Ljava/lang/Object;Ljava/lang/Object;Lorg/joml/Vector3dc;"
                 + "Lorg/joml/Quaterniondc;)Z",
-            "deferWakeUp(Ljava/lang/Object;Ljava/lang/Object;)Z")), publicStatic);
+            "deferWakeUp(Ljava/lang/Object;Ljava/lang/Object;)Z",
+            "handleAdded(Ljava/lang/Object;)V",
+            "recordVelocities(Ljava/lang/Object;)V",
+            "linearVelocity(Ljava/lang/Object;Ljava/lang/Object;Lorg/joml/Vector3d;)Z",
+            "angularVelocity(Ljava/lang/Object;Ljava/lang/Object;Lorg/joml/Vector3d;)Z",
+            "leaseLinkedRegions(Ljava/lang/Object;)V",
+            "updateLinks(Ljava/lang/Object;)V",
+            "leaseMovedBlocks(Lnet/minecraft/server/level/ServerLevel;Ljava/lang/Object;"
+                + "Ljava/lang/Iterable;)Z",
+            "newPlotChunk(Ljava/lang/Object;Lnet/minecraft/world/level/ChunkPos;)V",
+            "splitSubLevel(Ljava/lang/Object;)V",
+            "savedLinearVelocity(Ljava/lang/Object;Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
+            "savedAngularVelocity(Ljava/lang/Object;Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
+            "skipRemoved(Ljava/lang/Object;Ljava/lang/Object;Lnet/minecraft/core/BlockPos;" + state
+                + state + "Z)Z",
+            "skipUnseenChange(Ljava/lang/Object;Lnet/minecraft/core/SectionPos;"
+                + "Lnet/minecraft/world/level/chunk/LevelChunkSection;III" + state + state + ")Z",
+            "addObject(Ljava/lang/Object;Ljava/lang/Object;)Z",
+            "removeObject(Ljava/lang/Object;Ljava/lang/Object;)Z",
+            "concurrentSet()Ljava/util/Set;",
+            "poseBuffer([D)[D",
+            "collisionBlocks(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
+                + "Ljava/lang/Object;)Ljava/lang/Iterable;",
+            "scratchMatrix(Lorg/joml/Matrix3d;)Lorg/joml/Matrix3d;",
+            "scratchVector(Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
+            "scratchVectors(Ljava/lang/Object;)Ljava/lang/Object;")), publicStatic);
     }
 
     // ---- Version gating ----
 
     static Stream<String> supportedReleases() {
         List<String> releases = List.of("1.0.4", "1.0.5", "1.0.6", "1.1.1", "1.1.3", "1.2.1",
-            "1.2.2", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.0.6");
+            "1.2.2", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.0.6", "2.0.7");
         return releases.stream().flatMap(version -> Stream.of(version, version + "+mc1.21.1"));
     }
 
@@ -277,8 +382,8 @@ class SablePatchesContractTest {
     }
 
     static Stream<String> unsupportedReleases() {
-        return Stream.of("1.0.3", "1.0.3+mc1.21.1", "1.0.4-beta", "2.0.7", "2.0.7+mc1.21.1",
-            "2.1.0", "3.0.0", "2.0.7-beta",
+        return Stream.of("1.0.3", "1.0.3+mc1.21.1", "1.0.4-beta", "2.0.8", "2.0.8+mc1.21.1",
+            "2.1.0", "3.0.0", "2.0.8-beta",
             // <mc version>-<mod version>, as some Sable builds could be named.
             "1.21.1-2.0.6", "1.21.1-3.0.0");
     }
@@ -294,8 +399,8 @@ class SablePatchesContractTest {
 
     @Test
     void aPreReleaseOfTheTopVersionIsInRange() {
-        // The upper bound is inclusive, so 2.0.6's pre-releases sort inside it.
-        assertTrue(VersionRange.parse(SablePatches.VERSIONS).contains("2.0.6-beta.1"));
+        // The upper bound is inclusive, so 2.0.7's pre-releases sort inside it.
+        assertTrue(VersionRange.parse(SablePatches.VERSIONS).contains("2.0.7-beta.1"));
     }
 
     // ---- The anchor mixin and the mixin config ----
@@ -378,6 +483,9 @@ class SablePatchesContractTest {
         List<String> ids = new ArrayList<>();
         Map<String, ClassNode> standIns = SableStandIns.targets();
         for (Object patch : patches) {
+            if (!((String) call(patch, "id")).startsWith("sable.")) {
+                continue;
+            }
             ids.add((String) call(patch, "id"));
             ClassNode target = standIns.get((String) call(patch, "target"));
             // Applying resolves symbols and hooks too, still without loading them.
@@ -387,8 +495,7 @@ class SablePatchesContractTest {
                 + ": " + call(record, "detail"));
         }
 
-        assertEquals(List.copyOf(SNAPSHOT.keySet()), ids.stream()
-            .filter(id -> id.startsWith("sable.")).toList());
+        assertEquals(List.copyOf(SNAPSHOT.keySet()), ids);
         assertEquals(List.of(), loader.forbiddenLoads());
     }
 

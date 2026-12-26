@@ -12,9 +12,6 @@ public interface ChunkMapInvoker {
     @Invoker("getChunks")
     Iterable<ChunkHolder> tessellate$getChunks();
 
-    @Invoker("getVisibleChunkIfPresent")
-    ChunkHolder tessellate$getVisibleChunkIfPresent(long chunkPos);
-
     @Invoker("anyPlayerCloseEnoughForSpawning")
     boolean tessellate$anyPlayerCloseEnoughForSpawning(ChunkPos chunkPos);
 }

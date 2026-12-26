@@ -67,16 +67,16 @@ public final class CompatModuleContract {
             assertTrue(ids.add(patch.id()), "duplicate id " + patch.id());
             assertFalse(patch.description().isBlank(), patch.id() + " needs a description");
         }
-        for (String required : module.requiredForParallel()) {
-            assertTrue(ids.contains(required), mod + " requires " + required
-                + " for parallel ticking, which is not one of its patches");
-        }
         for (RuntimeHook hook : module.runtimeHooks()) {
             assertTrue(hook.id().matches(ID), "hook id " + hook.id());
             assertTrue(hook.id().startsWith(prefix), hook.id() + " starts with " + prefix);
             assertTrue(ids.add(hook.id()), hook.id() + " collides with a patch or hook id");
             assertFalse(hook.target().isBlank(), hook.id() + " target");
             assertFalse(hook.failure().isBlank(), hook.id() + " failure message");
+        }
+        for (String required : module.requiredForParallel()) {
+            assertTrue(ids.contains(required), mod + " requires " + required
+                + " for parallel ticking, which is not one of its patches or hooks");
         }
 
         String anchor = module.anchorMixin();

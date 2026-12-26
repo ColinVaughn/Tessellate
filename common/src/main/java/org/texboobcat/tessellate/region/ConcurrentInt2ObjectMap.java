@@ -84,7 +84,9 @@ public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
         return new AbstractObjectCollection<>() {
             @Override
             public ObjectIterator<V> iterator() {
-                return ObjectIterators.asObjectIterator(backing.values().iterator());
+                return backing.isEmpty()
+                    ? ObjectIterators.emptyIterator()
+                    : ObjectIterators.asObjectIterator(backing.values().iterator());
             }
 
             @Override

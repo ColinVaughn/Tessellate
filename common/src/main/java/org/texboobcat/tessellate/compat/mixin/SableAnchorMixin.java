@@ -16,12 +16,22 @@ import org.texboobcat.tessellate.compat.sable.SablePatches;
     SablePatches.LEVEL_ACCELERATOR,
     SablePatches.PHYSICS_SYSTEM,
     SablePatches.RAPIER_PIPELINE,
+    SablePatches.RAPIER_NATIVES,
     SablePatches.VOXEL_NEIGHBORHOOD,
     SablePatches.COMMON_EVENTS,
     SablePatches.VOXEL_SOLID_MEMO,
     SablePatches.VOXEL_FULL_BLOCK_MEMO,
     SablePatches.TICKET_MANAGER,
-    SablePatches.SUB_LEVEL_CONTAINER
+    SablePatches.SUB_LEVEL_CONTAINER,
+    SablePatches.SERVER_CONTAINER,
+    SablePatches.SERVER_SUB_LEVEL,
+    SablePatches.SUB_LEVEL_SERIALIZER,
+    SablePatches.LEVEL_PLOT,
+    SablePatches.ASSEMBLY_HELPER,
+    SablePatches.MASS_TRACKER,
+    SablePatches.CENTER_OF_MASS_MEMO,
+    SablePatches.FLOATING_BLOCKS,
+    SablePatches.ENTITY_COLLISION
 }, remap = false)
 public abstract class SableAnchorMixin {
 }

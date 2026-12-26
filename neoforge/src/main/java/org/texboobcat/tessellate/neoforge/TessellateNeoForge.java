@@ -10,6 +10,8 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import org.texboobcat.tessellate.Tessellate;
+import org.texboobcat.tessellate.neoforge.gametest.LoadBenchmark;
+import org.texboobcat.tessellate.region.RegionWorkers;
 
 @Mod(Tessellate.MODID)
 public final class TessellateNeoForge {
@@ -22,6 +24,8 @@ public final class TessellateNeoForge {
             TessellateNeoForgeConfig.applyPendingReload());
         modContainer.registerConfig(ModConfig.Type.COMMON, TessellateNeoForgeConfig.SPEC);
         Tessellate.init();
+        RegionWorkers.onTaskEnd(WorkerBlockSnapshots::reset);
+        LoadBenchmark.registerIfAsked();
         if (FMLEnvironment.dist == Dist.CLIENT) {
             TessellateNeoForgeClient.init();
         }

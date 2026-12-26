@@ -199,7 +199,7 @@ public final class TessellateApi {
 
     /**
      * Fails unless the current call may touch {@code pos}. On the main thread, outside any region
-     * scope, it first waits for the owning region to finish its tick, as a vanilla
+     * scope, it first waits until the owning region is not ticking, as a vanilla
      * {@code setBlock} there does, and then passes.
      */
     public static void requireCurrentRegion(ServerLevel level, BlockPos pos) {
@@ -221,7 +221,8 @@ public final class TessellateApi {
      * Tessellate already does it for {@code setBlock} and {@code getBlockEntity}.
      *
      * <p>The lease lasts until the current main-thread task returns; do not keep or cache it.
-     * It may block briefly on a region that is mid-tick.
+     * It may block briefly on a region that is mid-tick. A slow region does not finish its tick
+     * first: it stops between two entities, block entities or the like, and does the rest later.
      *
      * @throws IllegalStateException if called from any thread but the server's main thread
      */

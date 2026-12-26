@@ -15,10 +15,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@link PatchOp#guard}: starts each selected {@code void} method with a call to a static hook
- * that takes the receiver (for an instance method) and the method's arguments, and returns at
- * once when the hook returns true. Typically the hook hands the call to another thread, which
- * makes it again.
+ * {@link PatchOp#guard}: starts each selected method with a call to a static hook that takes the
+ * receiver (for an instance method) and the method's arguments, and returns at once when the hook
+ * returns true. Typically the hook hands the call to another thread, which makes it again. The
+ * method is {@code void}, or returns an object of its last argument's type: then that argument is
+ * what a skipped call returns, and the hook fills it.
  */
 final class GuardMethods implements PatchOp {
 
@@ -60,12 +61,17 @@ final class GuardMethods implements PatchOp {
     }
 
     private static String problem(ClassNode node, MethodNode method, MemberRef hook) {
+        if (Type.getReturnType(method.desc).getSort() != Type.VOID && !returnsLast(method)) {
+            return "does not return void or its last argument's type";
+        }
+        return mismatch(node, method, hook);
+    }
+
+    /** Why a call of {@code hook} cannot start this method, or null if it can. */
+    static String mismatch(ClassNode node, MethodNode method, MemberRef hook) {
         if ((method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0
             || method.name.startsWith("<")) {
             return "is abstract, native or an initializer";
-        }
-        if (Type.getReturnType(method.desc).getSort() != Type.VOID) {
-            return "does not return void";
         }
         List<Type> expected = new ArrayList<>();
         if ((method.access & Opcodes.ACC_STATIC) == 0) {
@@ -89,20 +95,25 @@ final class GuardMethods implements PatchOp {
         return null;
     }
 
+    private static boolean returnsLast(MethodNode method) {
+        Type returned = Type.getReturnType(method.desc);
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        return returned.getSort() == Type.OBJECT && arguments.length > 0
+            && arguments[arguments.length - 1].equals(returned);
+    }
+
     private static void guard(String owner, MethodNode method, MemberRef hook) {
         InsnList head = new InsnList();
-        int slot = 0;
-        if ((method.access & Opcodes.ACC_STATIC) == 0) {
-            head.add(new VarInsnNode(Opcodes.ALOAD, slot++));
-        }
-        for (Type arg : Type.getArgumentTypes(method.desc)) {
-            head.add(new VarInsnNode(arg.getOpcode(Opcodes.ILOAD), slot));
-            slot += arg.getSize();
-        }
+        int slot = loadArguments(method, head);
         LabelNode body = new LabelNode();
         head.add(hook.toInsn());
         head.add(new JumpInsnNode(Opcodes.IFEQ, body));
-        head.add(new InsnNode(Opcodes.RETURN));
+        if (returnsLast(method)) {
+            head.add(new VarInsnNode(Opcodes.ALOAD, slot - 1));
+            head.add(new InsnNode(Opcodes.ARETURN));
+        } else {
+            head.add(new InsnNode(Opcodes.RETURN));
+        }
         head.add(body);
         // The jump target needs a frame; nothing has changed since entry. The nop keeps a frame
         // the original code may have on its first instruction at a different offset from this one.
@@ -113,7 +124,20 @@ final class GuardMethods implements PatchOp {
         method.maxStack = Math.max(method.maxStack, Math.max(slot, 1));
     }
 
-    private static FrameNode entryFrame(String owner, MethodNode method) {
+    /** Puts the receiver, if any, and the arguments on the stack. Returns how many slots they take. */
+    static int loadArguments(MethodNode method, InsnList code) {
+        int slot = 0;
+        if ((method.access & Opcodes.ACC_STATIC) == 0) {
+            code.add(new VarInsnNode(Opcodes.ALOAD, slot++));
+        }
+        for (Type arg : Type.getArgumentTypes(method.desc)) {
+            code.add(new VarInsnNode(arg.getOpcode(Opcodes.ILOAD), slot));
+            slot += arg.getSize();
+        }
+        return slot;
+    }
+
+    static FrameNode entryFrame(String owner, MethodNode method) {
         List<Object> locals = new ArrayList<>();
         if ((method.access & Opcodes.ACC_STATIC) == 0) {
             // The receiver of a method that is not a constructor is already initialized.

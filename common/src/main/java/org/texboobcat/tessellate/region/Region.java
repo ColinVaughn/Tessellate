@@ -1,12 +1,18 @@
 package org.texboobcat.tessellate.region;
 
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 
+import java.util.Set;
+
 // A connected component of entity-ticking sections. Free of Minecraft types so it stays
 // unit-testable.
 public final class Region {
+
+    private static final double PACE_TICKS = 40.0;
+    private static final int RING = 1 << 16;
 
     private final int id;
     private final int sectionShift;
@@ -15,21 +21,24 @@ public final class Region {
 
     private volatile long lastTickNanos;
     private volatile long lastBlockEntityNanos;
+    private volatile double lastTickShare = 1.0;
+    private volatile int passes;
+    private int passesSeen;
+    private double pace = 1.0;
     private volatile int lastWorkerIndex = -1;
     private volatile String lastThreadName = "not run";
 
     // Set by RegionThrottle for an over-budget region; see currentSlice().
-    private volatile int tickDivisor = 1;
+    private volatile int sliceWidth = RING;
+    private volatile int sliceStart;
 
-    // Spreads throttled regions across the cycle; otherwise regions sharing a divisor would all
-    // fire on the same tick and recreate the spike the throttle removes.
-    private volatile int phase;
-
-    // Counts dispatches rather than server ticks; see currentSlice().
+    // Counts passes rather than server ticks; see currentSlice().
     private volatile long sliceCursor;
-    private boolean skippedThisTick;
 
     private volatile long costNanos;
+
+    // Compared by identity. Replaced as a whole while the region is idle.
+    private volatile Set<Object> linkedTo = Set.of();
 
     public Region(int id, int sectionShift) {
         this.id = id;
@@ -61,8 +70,27 @@ public final class Region {
         this.sections.addAll(other);
     }
 
+    void linkTo(Set<Object> owners) {
+        this.linkedTo = owners;
+    }
+
+    // Whether a RegionLink of this owner is near the region.
+    public boolean isLinkedTo(Object owner) {
+        return this.linkedTo.contains(owner);
+    }
+
     public boolean ownsSection(long section) {
         return this.sections.contains(section);
+    }
+
+    // Section coordinates, both ends included.
+    boolean hasSectionWithin(int minX, int maxX, int minZ, int maxZ) {
+        for (LongIterator it = this.sections.iterator(); it.hasNext(); ) {
+            if (RegionSectionPos.isWithin(it.nextLong(), minX, maxX, minZ, maxZ)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean ownsChunk(int chunkX, int chunkZ) {
@@ -74,7 +102,36 @@ public final class Region {
     }
 
     public void recordTick(long nanos) {
+        recordTick(nanos, tickShare());
+    }
+
+    void recordTick(long nanos, double share) {
         this.lastTickNanos = nanos;
+        this.lastTickShare = share;
+        this.passes++;
+    }
+
+    // Main thread only, once per server tick.
+    void updatePace() {
+        int done = this.passes;
+        this.pace += (Math.min(1, done - this.passesSeen) - this.pace) / PACE_TICKS;
+        this.passesSeen = done;
+    }
+
+    // For modes in which every region keeps up with the server.
+    void resetPace() {
+        this.pace = 1.0;
+        this.passesSeen = this.passes;
+    }
+
+    // How many of its ticks the region finishes per server tick, over the last seconds. Below 1
+    // for a region that needs several server ticks for one of its own.
+    public double pace() {
+        return this.pace;
+    }
+
+    double lastTickShare() {
+        return this.lastTickShare;
     }
 
     public long lastTickNanos() {
@@ -103,45 +160,51 @@ public final class Region {
     }
 
     public int tickDivisor() {
-        return this.tickDivisor;
+        return Math.ceilDiv(RING, this.sliceWidth);
     }
 
     public void setTickDivisor(int divisor) {
-        if (divisor != this.tickDivisor) {
-            this.tickDivisor = divisor;
-            this.phase = divisor <= 1 ? 0 : Math.floorMod(this.id * 2654435761L, divisor);
-        }
+        this.sliceWidth = Math.ceilDiv(RING, Math.max(1, divisor));
     }
 
-    // -1 when unthrottled. A throttled region runs a 1/divisor share of its members every tick
-    // rather than all of them every divisor-th tick, spreading the cost evenly.
-    //
-    // Rotates on dispatches, not server ticks: keyed to the server tick, a region skipped on a
-    // regular pattern (every other tick with an even divisor) never ran some members at all.
+    public double tickShare() {
+        return this.sliceWidth / (double) RING;
+    }
+
+    void setTickShare(double share) {
+        this.sliceWidth = Math.clamp((long) (share * RING), 1, RING);
+    }
+
+    // -1 when unthrottled. Rotates with the region's passes, not server ticks: a region that only
+    // starts every other tick would otherwise never run some members.
     public int currentSlice() {
-        return this.tickDivisor <= 1 ? -1 : Math.floorMod(this.sliceCursor + this.phase, this.tickDivisor);
+        return this.sliceWidth >= RING ? -1 : this.sliceStart;
     }
 
-    // Main thread only.
-    public void markSkipped() {
-        this.skippedThisTick = true;
-    }
-
-    // Main thread only, once per level tick, before anything computes a slice for the tick.
+    // Main thread only, before anything reads the slice for the tick, and only once a pass has
+    // begun with the current one.
     public void advanceSlice() {
-        if (this.skippedThisTick) {
-            this.skippedThisTick = false;
-        } else {
-            this.sliceCursor++;
-        }
+        this.sliceCursor++;
+        this.sliceStart = this.sliceStart + this.sliceWidth & RING - 1;
+    }
+
+    int sliceWidth() {
+        return this.sliceWidth;
+    }
+
+    // Counts up from 0, unlike currentSlice().
+    long sliceNumber() {
+        return this.sliceCursor;
     }
 
     public boolean memberInSlice(int memberKey, int slice) {
-        return slice < 0 || Math.floorMod(memberKey, this.tickDivisor) == slice;
+        return isInSlice(memberKey, slice, this.sliceWidth);
     }
 
-    public int phase() {
-        return this.phase;
+    // Members sit on a ring of RING places and a slice is a window on it. Multiplying by 2^32 /
+    // golden ratio spreads consecutive entity ids evenly, so equal slices cost about the same.
+    static boolean isInSlice(int memberKey, int start, int width) {
+        return start < 0 || ((memberKey * 0x9E3779B9 >>> 16) - start & RING - 1) < width;
     }
 
     public long costNanos() {

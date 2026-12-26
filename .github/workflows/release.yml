@@ -1,61 +1,157 @@
 name: Release
 
+# Releases mod_version once its changelog section is dated ("## [1.4.0] - 2026-12-26").
+# Needs the secret CURSEFORGE_TOKEN and the variable CURSEFORGE_PROJECT_ID.
 on:
   push:
-    tags: ['v*']
+    branches: [master]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build release
+  check:
+    name: Check for an unreleased version
+    if: ${{ github.repository == 'ColinVaughn/Tessellate' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      version: ${{ steps.check.outputs.version }}
+      maven: ${{ steps.check.outputs.maven }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # The build runs third-party Gradle plugins and a modded server. Do not leave the
-          # write-scoped token in .git/config for them; the release step passes it explicitly.
+          persist-credentials: false
+      - name: Check version and changelog
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          CURSEFORGE_PROJECT_ID: ${{ vars.CURSEFORGE_PROJECT_ID }}
+          MAVEN_URL: ${{ secrets.MAVEN_URL }}
+        run: |
+          version=$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # GitHub shows every line break in release notes, so wrapped lines are joined.
+          tr -d '\r' < CHANGELOG.md \
+            | awk -v heading="## [$version] - " '/^## /{found = index($0, heading) == 1; next} found' \
+            | sed '/./,$!d' | sed -z 's/\n  \([^ -]\)/ \1/g' > notes.md
+          if [[ ! -s notes.md ]]; then
+            echo "::notice::$version has no dated changelog section, so it is not released."
+            exit 0
+          fi
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$released"; then
+            echo "::notice::v$version is already released."
+            exit 0
+          fi
+          if [[ -z $CURSEFORGE_TOKEN || -z $CURSEFORGE_PROJECT_ID ]]; then
+            echo "::error::Set the CURSEFORGE_TOKEN secret and the CURSEFORGE_PROJECT_ID variable, then re-run this workflow."
+            exit 1
+          fi
+          if [[ -n $MAVEN_URL ]]; then echo "maven=true" >> "$GITHUB_OUTPUT"; fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+      - name: Upload release notes
+        if: ${{ steps.check.outputs.release == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: notes
+          path: notes.md
+
+  build:
+    name: Build and GameTest
+    needs: check
+    if: ${{ needs.check.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Verify release version
-        shell: bash
-        run: |
-          tag_version="${GITHUB_REF_NAME#v}"
-          mod_version="$(sed -n 's/^mod_version=//p' gradle.properties)"
-          test "$tag_version" = "$mod_version" || {
-            echo "::error::Tag $GITHUB_REF_NAME does not match mod_version=$mod_version"
-            exit 1
-          }
       - name: Build and test
-        run: bash ./gradlew build runGameTestServer --no-daemon --stacktrace
+        run: bash ./gradlew build --no-daemon --stacktrace
+      # Not in one Gradle run with the unit tests: the tests of slow regions depend on timing.
+      - name: NeoForge GameTest
+        run: bash ./gradlew runGameTestServer --no-daemon --stacktrace
+      - name: Fabric GameTest
+        run: bash ./gradlew :fabric:runFabricGameTest --no-daemon --stacktrace
+      - name: Collect jars
+        run: |
+          mkdir dist
+          for loader in fabric neoforge; do
+            cp "$loader/build/libs/tessellate-$loader-$VERSION.jar" dist/
+          done
+      - name: Upload jars
+        uses: actions/upload-artifact@v7
+        with:
+          name: jars
+          path: dist/
+          if-no-files-found: error
+
+  # The only job with write access. It runs no Gradle plugins or mods.
+  github:
+    name: Create GitHub release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download jars and notes
+        uses: actions/download-artifact@v7
+        with:
+          merge-multiple: true
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          mapfile -t artifacts < <(find fabric/build/libs neoforge/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-dev-shadow.jar' ! -name '*-sources.jar')
-          test "${#artifacts[@]}" -eq 2
-          # A re-run after a failed Maven publish finds the release already created.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; skipping."
-            exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" "${artifacts[@]}" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
-      # Runs only when a MAVEN_URL repository secret is configured. The credentials are
-      # scoped to this step so the build and GameTest steps above never see them.
-      - name: Publish to Maven
+          gh release create "v$VERSION" tessellate-*.jar --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes-file notes.md
+
+  curseforge:
+    name: CurseForge
+    needs: [check, github]
+    uses: ./.github/workflows/curseforge.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      loader: Both
+    secrets:
+      CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+
+  # Runs only when a MAVEN_URL repository secret is configured.
+  maven:
+    name: Publish to Maven
+    needs: [check, github]
+    if: ${{ needs.check.outputs.maven == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Publish
         env:
           MAVEN_URL: ${{ secrets.MAVEN_URL }}
           MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
-        run: |
-          if [ -z "$MAVEN_URL" ]; then
-            echo "MAVEN_URL secret not set; skipping Maven publish."
-            exit 0
-          fi
-          bash ./gradlew publish --no-daemon --stacktrace
+        run: bash ./gradlew publish --no-daemon --stacktrace
