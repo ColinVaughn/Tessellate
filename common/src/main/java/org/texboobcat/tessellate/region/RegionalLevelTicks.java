@@ -365,7 +365,10 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
     public void tick(long gameTime, int maxAllowedTicks, BiConsumer<BlockPos, T> ticker) {
         ChildLevelTicks<T> child = activeChild();
         if (child != null) {
-            RegionPause.holding(child.lock, () -> child.tick(gameTime, maxAllowedTicks, ticker));
+            RegionPause.holding(child.lock, () -> child.tick(gameTime, maxAllowedTicks,(pos, type) -> RegionPause.withoutHeldLocks(() -> {
+                ticker.accept(pos, type);
+                return true;
+            })));
         }
     }
 
