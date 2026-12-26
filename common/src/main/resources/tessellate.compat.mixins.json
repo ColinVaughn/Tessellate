@@ -18,7 +18,8 @@
     "sable.LevelReusedVectorsMixin",
     "voicechat.AudioSenderImplMixin",
     "voicechat.ServerKeepAliveMixin",
-    "voicechat.ServerProcessThreadMixin"
+    "voicechat.ServerProcessThreadMixin",
+    "quark.QuarkFeedingTroughMixin"
   ],
   "client": [
   ],
