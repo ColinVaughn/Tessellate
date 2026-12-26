@@ -162,6 +162,8 @@ final class SableStandIns {
             body(),
             PatchTestKit.finish(PatchTestKit.newInterface(TRANSFORM)),
             PatchTestKit.finish(PatchTestKit.newInterface(SUB_LEVEL)),
+            PatchTestKit.finish(PatchTestKit.newClass(HEAT_MAP)),
+            PatchTestKit.finish(PatchTestKit.newClass(BODY_HANDLE)),
             filterIterator(), plotHolder());
     }
 

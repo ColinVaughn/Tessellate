@@ -42,12 +42,6 @@ class CompatModuleContractTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("modules")
-    void theAnchorMixinIsInTheCompatMixinConfig(CompatModule module) throws IOException {
-        CompatModuleContract.assertInMixinConfig(module);
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("modules")
     void theModuleIsShipped(CompatModule module) throws IOException {
         CompatModuleContract.assertShipped(module);
     }

@@ -173,7 +173,6 @@ final class SableCarry implements CarriedEntities.Carrier {
         }
     }
 
-    /** How a sub-level moved in the last ticks, from world position to world position. */
     static final class Movements {
 
         // Twice what an entity misses in a region that ticks at the lowest rate, 1/64.

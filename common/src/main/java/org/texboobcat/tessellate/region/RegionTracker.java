@@ -14,7 +14,6 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-// Server-wide registry of per-level region indexes, plus the shared violation log.
 public final class RegionTracker {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -27,7 +26,6 @@ public final class RegionTracker {
 
     private static volatile long serverTickNanos;
 
-    // The server's own smoothed tick time.
     public static long serverTickNanos() {
         return serverTickNanos;
     }
@@ -98,11 +96,8 @@ public final class RegionTracker {
         INDEXES.remove(level.dimension());
     }
 
-    // A chunk crossed the entity-ticking threshold. Main thread, from ChunkMapMixin.
-    //
-    // This fires during level load too, before onLevelLoad has created the index, so
-    // a missing index is normal rather than an error. The periodic verify rescan reconciles
-    // anything that arrived in that window.
+    // Main thread, from ChunkMapMixin. Also called during level load, before onLevelLoad has made
+    // the index; the periodic rescan picks up what arrived then.
     public static void onChunkStatusChange(ServerLevel level, long chunkPos, boolean entityTicking) {
         if (!Config.regionsEnabled) {
             return;
@@ -187,10 +182,8 @@ public final class RegionTracker {
         return true;
     }
 
-    // Whether parallel region ticking is still permitted this session.
-    //
-    // Set false permanently by degradeToSerial. Volatile because worker threads set it
-    // and the main thread reads it at the start of every tick.
+    // Set to false for good by degradeToSerial. Volatile, because workers set it and the main
+    // thread reads it.
     private static volatile boolean parallelAllowed = true;
     private static volatile String degradeReason;
     // Set by forceSerial (config or remote rules): a fallback reset must not undo that decision.
@@ -221,11 +214,8 @@ public final class RegionTracker {
         return DEFERRED_AUTOSAVES.get();
     }
 
-    // Permanently stops parallel ticking for this session.
-    //
-    // Deliberately one-way. A condition that made concurrent ticking unsafe once will recur,
-    // and flapping between modes would make the failure far harder to diagnose than simply
-    // running single-threaded for the rest of the session.
+    // One-way for the session: what made parallel ticking unsafe once will happen again, and
+    // switching back and forth would be hard to diagnose.
     public static void degradeToSerial(String reason) {
         degradeToSerial("unknown_safety_check", reason, null);
     }
@@ -283,10 +273,8 @@ public final class RegionTracker {
         return true;
     }
 
-    // A worker asked for a chunk that was not already loaded.
-    //
-    // Usually the main thread loads it meanwhile; see MainThreadCalls. Where the worker cannot wait
-    // for that, the only safe response is to stop ticking in parallel.
+    // Usually the main thread loads the chunk meanwhile; see MainThreadCalls. Where the worker
+    // cannot wait for that, the only safe response is to stop ticking in parallel.
     public static void reportUnavailableChunk(int chunkX, int chunkZ, Object status) {
         UNAVAILABLE_CHUNKS.incrementAndGet();
         degradeToSerial("unloaded_chunk", "a region worker needed chunk [" + chunkX + ", "

@@ -15,7 +15,6 @@ import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.objectweb.asm.tree.analysis.BasicVerifier;
-import org.texboobcat.tessellate.compat.sable.SablePatches;
 
 import java.util.List;
 import java.util.function.BiFunction;
@@ -30,49 +29,10 @@ class ClassPatchTest {
     private static final String LEVEL = "net/minecraft/world/level/Level";
     private static final String LEVEL_CHUNK = "net/minecraft/world/level/chunk/LevelChunk";
     private static final String TABLE = "org.texboobcat.tessellate.compat.sable.SableSymbols";
-    private static final String BLOCK_CHANGE = "(Lnet/minecraft/core/SectionPos;"
-        + "Lnet/minecraft/world/level/chunk/LevelChunkSection;III"
-        + "Lnet/minecraft/world/level/block/state/BlockState;"
-        + "Lnet/minecraft/world/level/block/state/BlockState;)V";
-
-    @Test
-    void sableAcceleratorPatchesRedirectTheLoadAndLockTheCache() throws AnalyzerException {
-        ClassNode node = accelerator(true);
-
-        for (ClassPatch patch : patchesFor(SablePatches.LEVEL_ACCELERATOR)) {
-            PatchRecord record = patch.apply(node);
-            assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
-        }
-
-        MethodNode getChunk = method(node, "getChunk");
-        MethodInsnNode call = calls(getChunk).get(0);
-        assertEquals(Opcodes.INVOKESTATIC, call.getOpcode());
-        assertEquals("org/texboobcat/tessellate/compat/sable/SableHooks", call.owner);
-        assertEquals("(L" + LEVEL + ";II)L" + LEVEL_CHUNK + ";", call.desc);
-        assertTrue((getChunk.access & Opcodes.ACC_SYNCHRONIZED) != 0);
-        assertTrue((method(node, "clearCache").access & Opcodes.ACC_SYNCHRONIZED) != 0);
-        for (MethodNode method : node.methods) {
-            new Analyzer<>(new BasicVerifier()).analyze(node.name, method);
-        }
-    }
-
-    @Test
-    void aPatchThatDoesNotFitChangesNothing() {
-        ClassNode node = accelerator(false);
-        ClassPatch cache = patchesFor(SablePatches.LEVEL_ACCELERATOR).stream()
-            .filter(patch -> patch.id().endsWith("synchronized-cache")).findFirst().orElseThrow();
-
-        PatchRecord record = cache.apply(node);
-
-        assertEquals(PatchRecord.Status.FAILED, record.status());
-        assertTrue(record.detail().contains("clearCache"), record.detail());
-        // getChunk(II) matched on its own, but a failed patch applies nothing.
-        assertEquals(0, method(node, "getChunk").access & Opcodes.ACC_SYNCHRONIZED);
-    }
 
     @Test
     void redirectRejectsAHookWithTheWrongShape() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         ClassPatch wrong = ClassPatch.builder("test.wrong.hook")
             .mod("test", "*")
             .target("test.Accelerator")
@@ -90,7 +50,7 @@ class ClassPatchTest {
 
     @Test
     void expectedCountsAreEnforced() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         ClassPatch twice = ClassPatch.builder("test.count.redirect")
             .mod("test", "*")
             .target("test.Accelerator")
@@ -108,47 +68,13 @@ class ClassPatchTest {
 
     @Test
     void queriesMatchArgumentShapes() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         PatchContext context = new PatchContext("test.Accelerator");
         assertEquals(1, MethodQuery.named("getChunk").args(Type.INT_TYPE, Type.INT_TYPE)
             .select(node, context).size());
         assertEquals(0, MethodQuery.named("getChunk").args(Type.INT_TYPE).select(node, context)
             .size());
         assertEquals(1, MethodQuery.named("clearCache").args().select(node, context).size());
-    }
-
-    @Test
-    void sableBlockChangesAreRedirectedToTheBatchingHook() throws AnalyzerException {
-        ClassNode node = commonEvents(BLOCK_CHANGE);
-        ClassPatch batch = patchesFor(SablePatches.COMMON_EVENTS).get(0);
-
-        PatchRecord record = batch.apply(node);
-
-        assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
-        MethodInsnNode call = calls(method(node, "handleBlockChange")).get(0);
-        assertEquals(Opcodes.INVOKESTATIC, call.getOpcode());
-        assertEquals("org/texboobcat/tessellate/compat/sable/SableHooks", call.owner);
-        assertEquals("physicsBlockChange", call.name);
-        assertEquals("(Ljava/lang/Object;" + BLOCK_CHANGE.substring(1), call.desc);
-        for (MethodNode method : node.methods) {
-            new Analyzer<>(new BasicVerifier()).analyze(node.name, method);
-        }
-    }
-
-    @Test
-    void aModCallWithADifferentSignatureIsLeftAlone() {
-        // As if a Sable update dropped a parameter.
-        String changed = BLOCK_CHANGE.replace("III", "II");
-        ClassNode node = commonEvents(changed);
-        ClassPatch batch = patchesFor(SablePatches.COMMON_EVENTS).get(0);
-
-        PatchRecord record = batch.apply(node);
-
-        assertEquals(PatchRecord.Status.FAILED, record.status());
-        assertTrue(record.detail().contains("expected exactly 1 call(s), found 0"),
-            record.detail());
-        assertEquals(Opcodes.INVOKEVIRTUAL,
-            calls(method(node, "handleBlockChange")).get(0).getOpcode());
     }
 
     @Test
@@ -188,7 +114,7 @@ class ClassPatchTest {
 
     @Test
     void synchronizeRefusesConstructorsAndInterfaces() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         node.methods.add(stub("<init>", "()V"));
         ClassPatch all = synchronizeAll();
 
@@ -205,7 +131,7 @@ class ClassPatchTest {
 
     @Test
     void twoOperationsOnOneCallFailTheWholePatch() throws AnalyzerException {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         ClassPatch twice = ClassPatch.builder("test.twice.redirect")
             .mod("test", "*")
             .target("test.Accelerator")
@@ -226,14 +152,14 @@ class ClassPatchTest {
     @Test
     void anOptionalRedirectToleratesAMissingMethod() {
         PatchRecord record = redirectGetChunk(MethodQuery.named("removedInThisVersion"),
-            Expect.optional()).apply(accelerator(true));
+            Expect.optional()).apply(accelerator());
 
         assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
     }
 
     @Test
     void anEditThatThrowsIsReportedAndDoesNotEscape() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         ClassPatch broken = ClassPatch.builder("test.broken.edit")
             .mod("test", "*")
             .target("test.Accelerator")
@@ -250,7 +176,7 @@ class ClassPatchTest {
 
     @Test
     void anEditThatThrowsUndoesTheEditsBeforeIt() throws AnalyzerException {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         int methods = node.methods.size();
         ClassPatch broken = ClassPatch.builder("test.broken.later-edit")
             .mod("test", "*")
@@ -293,7 +219,7 @@ class ClassPatchTest {
             })))
             .build();
 
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         PatchRecord staging = whileStaging.apply(node);
         PatchRecord editing = whileEditing.apply(node);
 
@@ -308,7 +234,7 @@ class ClassPatchTest {
     void synchronizeRefusesAMixOfStaticAndInstanceMethods() {
         // A static synchronized method locks the class, an instance one the object: together they
         // would not exclude each other.
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         method(node, "clearCache").access |= Opcodes.ACC_STATIC;
         ClassPatch cache = ClassPatch.builder("test.synchronize.cache")
             .mod("test", "*")
@@ -323,7 +249,7 @@ class ClassPatchTest {
         assertTrue(record.detail().contains("static and instance"), record.detail());
         assertEquals(0, method(node, "getChunk").access & Opcodes.ACC_SYNCHRONIZED);
 
-        ClassNode mixed = accelerator(true);
+        ClassNode mixed = accelerator();
         method(mixed, "clearCache").access |= Opcodes.ACC_STATIC;
         PatchRecord oneOp = synchronizeAll().apply(mixed);
         assertEquals(PatchRecord.Status.FAILED, oneOp.status());
@@ -333,7 +259,7 @@ class ClassPatchTest {
     @Test
     void aMethodReferenceToARedirectedCallFailsThePatch() {
         // The call would happen inside the class the JDK generates, out of the redirect's reach.
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         MethodNode getter = new MethodNode(Opcodes.ACC_PUBLIC, "chunkGetter",
             "()Ljava/util/function/BiFunction;", null, null);
         getter.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
@@ -357,7 +283,7 @@ class ClassPatchTest {
 
     @Test
     void aCallInALambdaBodyTheQuerySkipsFailsThePatch() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         node.methods.add(levelGetChunkCaller(node.name, "lambda$prefetch$0",
             Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC));
 
@@ -376,7 +302,7 @@ class ClassPatchTest {
 
     @Test
     void aLambdaAnotherModsMixinMergedInIsLeftAlone() {
-        ClassNode node = accelerator(true);
+        ClassNode node = accelerator();
         MethodNode merged = levelGetChunkCaller(node.name, "lambda$handler$zza000$0",
             Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC);
         merged.visibleAnnotations = new java.util.ArrayList<>(List.of(new AnnotationNode(
@@ -430,7 +356,7 @@ class ClassPatchTest {
                     Expect.atLeast(1)))
                 .build();
             RedirectCalls.hierarchy = (sub, sup) -> false;
-            assertEquals(PatchRecord.Status.APPLIED, wrong.apply(accelerator(true)).status(),
+            assertEquals(PatchRecord.Status.APPLIED, wrong.apply(accelerator()).status(),
                 "the receiver equals the owner, so no hierarchy lookup is needed");
 
             assertEquals("hook argument 0 is net.minecraft.core.BlockPos, the call passes "
@@ -446,7 +372,7 @@ class ClassPatchTest {
                     + "to show that it is a supertype",
                 RedirectCalls.mismatch(Sym.of(TABLE, "levelGetChunk").resolve(),
                     blockPosReceiverHook()));
-            assertEquals(PatchRecord.Status.APPLIED, wrong.apply(accelerator(true)).status(),
+            assertEquals(PatchRecord.Status.APPLIED, wrong.apply(accelerator()).status(),
                 "a receiver of the owner's own type still needs no hierarchy");
         } finally {
             RedirectCalls.hierarchy = previous;
@@ -512,13 +438,8 @@ class ClassPatchTest {
         }
     }
 
-    private static List<ClassPatch> patchesFor(String target) {
-        return PatchRegistry.all().stream().filter(patch -> patch.target().equals(target))
-            .toList();
-    }
-
     // Stand-in for Sable's LevelAccelerator with the members the patches look for.
-    static ClassNode accelerator(boolean withClearCache) {
+    static ClassNode accelerator() {
         ClassNode node = new ClassNode();
         node.version = Opcodes.V21;
         node.access = Opcodes.ACC_PUBLIC;
@@ -539,40 +460,10 @@ class ClassPatchTest {
         getChunk.maxLocals = 3;
         node.methods.add(getChunk);
 
-        if (withClearCache) {
-            MethodNode clearCache = new MethodNode(Opcodes.ACC_PUBLIC, "clearCache", "()V", null,
-                null);
-            clearCache.instructions.add(new InsnNode(Opcodes.RETURN));
-            clearCache.maxLocals = 1;
-            node.methods.add(clearCache);
-        }
-        return node;
-    }
-
-    // Stand-in for SableCommonEvents: handleBlockChange forwards its arguments to the physics
-    // system's method with the given descriptor.
-    private static ClassNode commonEvents(String physicsDesc) {
-        String system = SablePatches.PHYSICS_SYSTEM.replace('.', '/');
-        ClassNode node = new ClassNode();
-        node.version = Opcodes.V21;
-        node.access = Opcodes.ACC_PUBLIC;
-        node.name = "test/CommonEvents";
-        node.superName = "java/lang/Object";
-
-        String desc = "(L" + system + ";" + physicsDesc.substring(1);
-        MethodNode handle = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
-            "handleBlockChange", desc, null, null);
-        int slot = 0;
-        for (Type argument : Type.getArgumentTypes(desc)) {
-            handle.instructions.add(new VarInsnNode(argument.getOpcode(Opcodes.ILOAD), slot));
-            slot += argument.getSize();
-        }
-        handle.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, system,
-            "handleBlockChange", physicsDesc, false));
-        handle.instructions.add(new InsnNode(Opcodes.RETURN));
-        handle.maxStack = slot;
-        handle.maxLocals = slot;
-        node.methods.add(handle);
+        MethodNode clearCache = new MethodNode(Opcodes.ACC_PUBLIC, "clearCache", "()V", null, null);
+        clearCache.instructions.add(new InsnNode(Opcodes.RETURN));
+        clearCache.maxLocals = 1;
+        node.methods.add(clearCache);
         return node;
     }
 

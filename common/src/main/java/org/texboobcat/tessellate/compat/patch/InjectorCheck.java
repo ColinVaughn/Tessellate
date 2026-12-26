@@ -39,7 +39,6 @@ final class InjectorCheck {
             .anyMatch(annotation -> MIXIN_MERGED.equals(annotation.desc));
     }
 
-    /** Names of the mixin's handlers that the target class never calls. */
     static List<String> missing(ClassNode target, ClassNode mixin) {
         Set<String> merged = mergedFrom(target, mixin.name.replace('/', '.'));
         Set<String> called = new HashSet<>();
@@ -95,12 +94,11 @@ final class InjectorCheck {
     }
 
     /**
-     * One mixin's handlers across its targets, which Mixin hands to {@code postApply} one at a
-     * time as each loads. A handler may be written for one target or for several, and nothing in
-     * the mixin says which, so one that injected into any target counts as injected and one that
-     * injected into none is a miss. That is known only once every target has loaded; until then
-     * the mixin is pending. The price: a handler meant for every target that misses only some of
-     * them is not reported. Where that matters, give each target a mixin of its own.
+     * One mixin's handlers across its targets, which Mixin hands to {@code postApply} one at a time
+     * as each loads. A handler may be written for only some of the targets, so it counts as missing
+     * only if it injected into none once all have loaded. A handler meant for every target that
+     * misses some is therefore not reported; where that matters, give each target a mixin of its
+     * own.
      */
     static final class Progress {
         private final Set<String> seen = new LinkedHashSet<>();

@@ -16,6 +16,7 @@ import org.texboobcat.tessellate.gametest.EntityMoveGameTestCases;
 import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
 import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
 import org.texboobcat.tessellate.gametest.PoiGameTestCases;
+import org.texboobcat.tessellate.gametest.RecipeGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
 import org.texboobcat.tessellate.gametest.SlowRegionGameTestCases;
 
@@ -192,6 +193,16 @@ public final class RegionalChunkGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 4800, batch = "unowned-piston")
     public void movingPistonKeepsItsTimingBesideARunningRegion(GameTestHelper helper) {
         RegionalChunkGameTestCases.movingPistonKeepsItsTimingBesideARunningRegion(helper);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200, batch = RecipeGameTestCases.BATCH)
+    public void aNewShapelessRecipeMatchesOnEveryThread(GameTestHelper helper) {
+        RecipeGameTestCases.aNewShapelessRecipeMatchesOnEveryThread(helper);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200, batch = RecipeGameTestCases.BATCH)
+    public void regionThreadsFindTheRecipesTheMainThreadFinds(GameTestHelper helper) {
+        RecipeGameTestCases.regionThreadsFindTheRecipesTheMainThreadFinds(helper);
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400, batch = "missed-turns")

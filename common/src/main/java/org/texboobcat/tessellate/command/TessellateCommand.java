@@ -117,8 +117,6 @@ public final class TessellateCommand {
     }
 
     private static void sendStorageSummary(List<String> lines) {
-        // Reported so the differential storage check can tell which build it is talking to
-        // rather than trusting the config file it was pointed at.
         StringBuilder storage = new StringBuilder("storage: shardEntityStorage=")
             .append(Config.shardEntityStorage);
         if (Config.shardEntityStorage) {
@@ -132,7 +130,6 @@ public final class TessellateCommand {
     }
 
     private static void sendDeferredSummary(List<String> lines) {
-        // Reported because deferral silently ceasing looks exactly like deferral working.
         long callbacksDeferred = 0;
         long callbacksReplayed = 0;
         for (LevelRegionIndex index : RegionTracker.indexes()) {
@@ -373,7 +370,6 @@ public final class TessellateCommand {
         return 1;
     }
 
-    // Modded clients get the GPU overlay; unmodified clients retain native particles.
     public static void tickVisualization(ServerLevel level) {
         if (VISUALIZERS.isEmpty() || level.getServer().getTickCount() % 10 != 0) {
             return;

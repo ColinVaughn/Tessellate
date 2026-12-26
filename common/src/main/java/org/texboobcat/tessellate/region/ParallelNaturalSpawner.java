@@ -24,10 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongFunction;
 
-// One level-wide natural-spawn snapshot plus atomic cap/potential reservations.
-//
-// A Session is bound only while vanilla's spawnForChunk runs. Mixins route SpawnState's three
-// mutable callbacks here, leaving the rest of vanilla and NeoForge's spawn hooks unchanged.
+// A session is bound only while vanilla's spawnForChunk runs. Mixins route SpawnState's three
+// mutable callbacks here; the rest of vanilla and NeoForge's spawn hooks stay unchanged.
 public final class ParallelNaturalSpawner {
 
     public record Stats(long snapshots, long reserved, long committed, long rolledBack,
@@ -471,7 +469,6 @@ public final class ParallelNaturalSpawner {
         }
     }
 
-    // Dev mode counterpart of RegionTracker.resetDegradedSerial.
     public static synchronized boolean resetDegradedSerial() {
         if (parallelAllowed || forcedSerial) {
             return false;

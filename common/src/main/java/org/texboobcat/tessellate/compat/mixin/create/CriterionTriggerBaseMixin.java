@@ -14,7 +14,7 @@ import org.texboobcat.tessellate.compat.patch.CompatMixin;
 
 import java.util.Map;
 
-// Machines award their owner from any region. The sets in here are CreatePatches' part.
+// Machines award their owner from any region.
 @CompatMixin(mod = CreatePatches.MOD_ID, versions = CreatePatches.VERSIONS)
 @Pseudo
 @Mixin(targets = "com.simibubi.create.foundation.advancement.CriterionTriggerBase", remap = false)

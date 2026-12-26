@@ -4,8 +4,7 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.function.BooleanSupplier;
 
-// Atomic global/local mob-cap reservations. Kept free of Minecraft types so the race-prone
-// check-and-increment rule has a small deterministic unit test.
+// Atomic global and local mob-cap reservations. Free of Minecraft types for unit tests.
 final class NaturalSpawnReservations {
 
     final class Reservation implements AutoCloseable {

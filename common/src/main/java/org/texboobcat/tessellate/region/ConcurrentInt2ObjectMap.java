@@ -13,22 +13,12 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-// An Int2ObjectMap that tolerates concurrent writes and iteration.
+// An Int2ObjectMap that tolerates writes during iteration. fastutil's synchronized wrapper is not
+// enough: the caller has to hold its lock across an iteration, which vanilla does not do when it
+// walks the level's entities.
 //
-// fastutil ships no concurrent primitive map, and its synchronized wrapper is not enough here:
-// it makes each call atomic but still requires the caller to hold the lock across an iteration,
-// which vanilla does not do when it walks the level's entity list.
-//
-// Backed by ConcurrentHashMap, so keys are boxed. This is installed only when the
-// entity-storage split is enabled; disabling the split keeps vanilla's faster
-// Int2ObjectLinkedOpenHashMap. The boxed operations are entity add and remove and lookup by
-// network id, none of which run per entity per tick.
-//
-// Iteration order is not insertion order. Vanilla's map is linked, so
-// getAllEntities() yields entities in the order they were added; this one yields them in
-// hash order. The tick loop only counts or sorts the results. A caller that takes the first match
-// of an unsorted query can pick a different
-// entity than vanilla would.
+// Iterates in hash order, where vanilla's linked map keeps insertion order. A caller that takes the
+// first match of an unsorted query can therefore pick a different entity.
 public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
 
     private final ConcurrentHashMap<Integer, V> backing = new ConcurrentHashMap<>();
@@ -76,9 +66,8 @@ public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
         this.backing.clear();
     }
 
-    // Overridden rather than derived from the entry set, which would allocate one entry object per
-    // element. This is the collection getAllEntities() returns, walked once per tick by
-    // mob-cap counting, so deriving it would add garbage proportional to the entity count.
+    // Deriving this from the entry set would allocate an entry per entity, and mob-cap counting
+    // walks it every tick.
     @Override
     public ObjectCollection<V> values() {
         return new AbstractObjectCollection<>() {

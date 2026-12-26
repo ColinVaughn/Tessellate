@@ -180,6 +180,9 @@ neoforge simple-voice-chat 1xbK8gcD 1.21.1-2.6.28
 # Hunger Strike (mod id hungerstrike): hungerstrike.ExtendedPlayerMixin. NeoForge only.
 neoforge hunger-strike xoDiG9Dt 9.0.0
 
+# FastSuite: fastsuite.AuxRecipeManagerMixin, fastsuite.CachedRecipeListMixin. NeoForge only.
+neoforge fastsuite OQZRQcDM 6.0.7
+
 # Create (mod id create): CreatePatches and the create.* mixins. NeoForge only. Its jar holds
 # catnip, whose WorldAttached one of them targets.
 neoforge create UjX6dr61 6.0.10

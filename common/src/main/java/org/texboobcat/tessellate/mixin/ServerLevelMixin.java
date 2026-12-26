@@ -48,24 +48,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-// Routes the entity phase of the level tick through regions.
+// Ticks entities region by region instead of in one flat list. Independent mode lets a region's
+// work outlast the server tick; staged and sequential grouping are the fallbacks.
 //
-// Vanilla's ServerLevel.tick iterates one flat entityTickList. This redirects
-// that single call so the same per-entity lambda is applied region by region instead. The work
-// done per entity is byte-for-byte vanilla; only the grouping changes, and each region gets timed
-// separately so /tessellate regions can attribute cost.
-//
-// With all parallel prerequisites enabled this call dispatches one complete region envelope.
-// Independent mode lets that envelope survive the server tick; staged and sequential grouping
-// remain fallback paths.
-//
-// Behavior note. Entity order within a region is unchanged, but entities are
-// now grouped by region rather than interleaved in level-wide insertion order. Regions are more
-// than mergeRadius sections apart and cannot interact, so no entity observes another's
-// reordering. The visible effect is the order in which entities draw from the shared
-// level.random, so random outcomes differ from vanilla even though the distribution does
-// not. Bit-identical replay is therefore not a goal; level.random becoming per-region is
-// on the list of state still to split.
+// Entity order within a region is unchanged. Regions are too far apart to interact, so the only
+// visible difference is the order in which entities draw from level.random.
 @Mixin(ServerLevel.class)
 public abstract class ServerLevelMixin {
 
@@ -161,11 +148,8 @@ public abstract class ServerLevelMixin {
         }
     }
 
-    // Replays entity lifecycle callbacks a worker deferred, before anything reads what they update.
-    //
-    // Placed at the head of the level tick because the first reader is chunkSource.tick,
-    // which walks ChunkMap.entityMap. Concurrent
-    // tracking updates surfaced here as an unexplained NullPointerException.
+    // At the head of the level tick, because its first reader is chunkSource.tick, which walks
+    // ChunkMap.entityMap. Concurrent changes to that map showed up there as a NullPointerException.
     @Inject(method = "tick", at = @At("HEAD"))
     private void tessellate$replayDeferredCallbacks(java.util.function.BooleanSupplier hasTimeLeft,
                                                  CallbackInfo ci) {
@@ -258,11 +242,9 @@ public abstract class ServerLevelMixin {
         }
     }
 
-    // Drains scheduled block and fluid ticks region by region instead of in one level-wide pass.
-    //
-    // One redirect covers both call sites, since the handler receives the LevelTicks
-    // instance. Each region gets its own maxAllowedTicks budget rather than sharing one
-    // level-wide budget, so a region saturating the cap can no longer starve the others.
+    // One redirect covers block and fluid ticks, as it gets the LevelTicks instance. Each region
+    // has its own maxAllowedTicks budget, so a region that uses up the cap cannot starve the
+    // others.
     @SuppressWarnings({"rawtypes", "unchecked"})
     @Redirect(
         method = "tick",

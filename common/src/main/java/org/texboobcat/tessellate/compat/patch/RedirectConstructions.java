@@ -25,30 +25,18 @@ import java.util.Set;
 /**
  * {@link PatchOp#redirectConstructions}: turns {@code new T(args)} into {@code factory(args)}.
  *
- * javac compiles {@code new T(a, b)} to {@code new T; dup; <a>; <b>; invokespecial
- * T.<init>(A, B)V}, leaving one initialized {@code T} on the stack. Removing the {@code new} and
- * {@code dup} and making the constructor call {@code invokestatic factory(A, B)R} leaves an
- * {@code R} there instead, so the code after it is unchanged. What can go wrong, and how each
- * case is refused rather than written out:
+ * javac compiles {@code new T(a, b)} to {@code new T; dup; <a>; <b>; invokespecial T.<init>(A,
+ * B)V}. Removing the {@code new} and {@code dup} and calling {@code invokestatic factory(A, B)R}
+ * instead leaves one object on the stack as before.
  *
- * - Pairing. The constructor call is found by data flow ({@link ConstructionFlow}), not by
- *   position, so {@code new T(new T())} pairs each {@code new} with its own call and both are
- *   rewritten. A {@code new} whose call cannot be found exactly once fails the patch.
- * - Stack shape. While the arguments are computed the two uninitialized entries sit under them.
- *   Removing them is only safe if nothing between touches them: no {@code dup} missing, no copy in
- *   a local, no stack shuffling reaching below the arguments. The data flow checks that too.
- * - Stack map frames. A frame inside the arguments (a ternary or switch expression in them) lists
- *   the two uninitialized entries under the arguments, naming the removed {@code new}. Mixin
- *   recomputes frames when it writes the class, but anything that reads the patched tree as it
- *   stands (a later transformer, the {@code -Dtessellate.patches.dump} output, the compatibility
- *   audit) sees them as they are, so the rewrite drops the two entries from each such frame
- *   ({@link ConstructionFrames}). A frame naming the object anywhere else (in dead code, in a
- *   local, after the call), or a frame right after the {@code dup}, fails the patch.
- * - Result type. Frames after the call may name {@code T} for the result, so {@code R} must be
- *   {@code T} or a subtype. A supertype is allowed only when the very next instruction consumes the
- *   result as that type (a field store, a return, a call taking it last, a {@code throw}, a cast
- *   the result fits, or {@code pop}), so it never reaches a frame. Subtypes are checked with
- *   Mixin's class hierarchy, which loads no classes; an unknown hierarchy is a mismatch.
+ * {@link ConstructionFlow} pairs each {@code new} with its constructor call and refuses any use of
+ * the uninitialized object other than those two entries. {@link ConstructionFrames} drops the two
+ * entries from the frames inside the arguments: Mixin recomputes frames, but the patch dump, the
+ * audit and later transformers read the tree as it stands.
+ *
+ * Frames after the call may name {@code T}, so {@code R} must be {@code T} or a subtype. A
+ * supertype is allowed only when the very next instruction consumes the result as that type, so it
+ * never reaches a frame.
  */
 final class RedirectConstructions implements PatchOp {
 
@@ -68,7 +56,6 @@ final class RedirectConstructions implements PatchOp {
         this.expect = expect;
     }
 
-    /** One {@code new T(args)} to rewrite, and the edit dropping it from frames. */
     private record Site(TypeInsnNode created, AbstractInsnNode dup, MethodInsnNode init,
                         Runnable frames) {
     }

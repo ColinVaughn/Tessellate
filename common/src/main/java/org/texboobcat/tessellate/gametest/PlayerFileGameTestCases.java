@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
-/** What mods ask for when they make fake players on several workers at once. */
 public final class PlayerFileGameTestCases {
 
     private static final int THREADS = 8;

@@ -1,22 +1,36 @@
 package org.texboobcat.tessellate.region;
 
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.EntityType;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.tessellate.Config;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompatibilityTicksTest {
+
+    @BeforeAll
+    static void bootstrapMinecraft() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     @AfterEach
     void restoreDefaults() {
@@ -121,6 +135,36 @@ class CompatibilityTicksTest {
                 }));
         } finally {
             RegionWorkers.stop(1);
+        }
+    }
+
+    @Test
+    void configuredEntityTickDefersFromWorker() {
+        AtomicBoolean deferred = new AtomicBoolean();
+        AtomicBoolean ran = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Config.reset();
+        MainThreadTypes.configureEntities(List.of("minecraft:armadillo"));
+        RegionWorkers.start();
+        try {
+            RegionWorkers.submit(() -> deferred.set(CompatibilityTicks.deferEntity(
+                EntityType.ARMADILLO, () -> ran.set(true))), failure::set);
+            RegionWorkers.awaitIdle();
+
+            assertNull(failure.get());
+            assertTrue(deferred.get());
+            assertFalse(ran.get());
+            assertEquals(1, DeferredMainThreadWork.pendingCount());
+            assertEquals(1, MainThreadBoundaries.snapshot(
+                MainThreadBoundaries.Boundary.MOD_COMPATIBILITY).pending());
+
+            DeferredMainThreadWork.drain();
+            assertTrue(ran.get());
+        } finally {
+            RegionWorkers.stop();
+            DeferredMainThreadWork.reset();
+            MainThreadBoundaries.reset();
+            MainThreadTypes.configureEntities(List.of());
         }
     }
 

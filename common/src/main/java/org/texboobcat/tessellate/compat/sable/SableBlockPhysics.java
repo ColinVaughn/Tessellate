@@ -146,7 +146,6 @@ public final class SableBlockPhysics {
         }
     }
 
-    /** Whether the engine already has what the change of a block would tell it. */
     static boolean looksTheSame(Object pipeline, BlockState before, BlockState after) {
         // If they are one state, nothing has changed, and the caller wants it looked at again.
         if (before == after || before.getBlock() != after.getBlock()

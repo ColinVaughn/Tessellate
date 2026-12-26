@@ -9,7 +9,6 @@ import org.texboobcat.tessellate.Tessellate;
 import java.util.ArrayList;
 import java.util.List;
 
-// Compact server snapshot consumed by the client-side GPU region overlay.
 public record RegionVisualizationPayload(boolean enabled, int sectionShift, int currentRegionId,
                                          int parallelRegions, long merges, long splits,
                                          List<Cell> cells) implements CustomPacketPayload {

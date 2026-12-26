@@ -8,14 +8,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// How the throttle sizes divisors, and in particular how it accounts for parallel execution.
-//
-// The projection model is the whole behavior. Serially a tick costs the sum of its regions; in
-// parallel it costs the makespan. Using the serial sum while regions run in parallel throttles
-// regions that comfortably fit, and hides the entire benefit of running them in parallel.
-//
-// Inputs are passed explicitly rather than read from Config, which builds a
-// ModConfigSpec in its static initializer and cannot be loaded outside a running game.
+// Serially a tick costs the sum of its regions, in parallel only the longest lane. Inputs are
+// passed explicitly because Config cannot be loaded outside a running game.
 class RegionThrottleTest {
 
     private static final long BUDGET = ms(25.0);
@@ -98,8 +92,6 @@ class RegionThrottleTest {
         }
     }
 
-    // ---- the projection model ----------------------------------------------------------------
-
     @Test
     void serialProjectionIsTheSum() {
         assertEquals(ms(18.0), RegionThrottle.projectedTickNanos(regionsCosting(6.0, 6.0, 6.0), 1));
@@ -114,8 +106,7 @@ class RegionThrottleTest {
     @Test
     void parallelProjectionIsBoundedBelowByTheLargestRegion() {
         // A region cannot be split across threads, so extra lanes cannot take the projection below
-        // its cost. Without this bound the throttle would leave one region overrunning the budget
-        // on its own and believe the tick was fine.
+        // its cost.
         assertEquals(ms(40.0), RegionThrottle.projectedTickNanos(regionsCosting(40.0, 1.0, 1.0), 8));
     }
 
@@ -125,8 +116,6 @@ class RegionThrottleTest {
         regions.get(0).setTickDivisor(4);
         assertEquals(ms(25.0), RegionThrottle.projectedTickNanos(regions, 1));
     }
-
-    // ---- the result that matters -------------------------------------------------------------
 
     @Test
     void parallelismLetsRegionsRunThatSerialExecutionWouldThrottle() {
@@ -148,8 +137,7 @@ class RegionThrottleTest {
 
     @Test
     void oneOverloadedRegionIsStillThrottledNoMatterHowManyLanes() {
-        // Parallelism must not become an excuse to stop isolating: lanes cannot help a single
-        // region that is itself over budget.
+        // Lanes cannot help a single region that is over budget by itself.
         List<Region> regions = regionsCosting(200.0, 1.0, 1.0, 1.0);
         throttle(regions, 16);
         assertTrue(regions.get(0).tickDivisor() > 1,
@@ -170,8 +158,6 @@ class RegionThrottleTest {
         RegionThrottle.apply(regions, true, ms(45.0), FLOOR, MAX_DIVISOR, 2);
         assertEquals(45.0, RegionThrottle.projectedTickNanos(regions, 2) / 1e6, 0.1);
     }
-
-    // ---- the budget the throttle is given -----------------------------------------------------
 
     @Test
     void aHealthyServerGetsAlmostTheWholeTargetAsBudget() {
@@ -236,8 +222,8 @@ class RegionThrottleTest {
 
     @Test
     void parallelTicksWaitOnlyForTheLongestLane() {
-        // Eight 10 ms regions on eight lanes keep the main thread waiting 10 ms, not 80. Counting
-        // the sum zeroed the measured overhead and handed regions the whole target every tick.
+        // Eight 10 ms regions on eight lanes keep the main thread waiting 10 ms, not 80. With the
+        // sum, the measured overhead would be zero.
         List<Region> regions = regionsThatTook(10, 10, 10, 10, 10, 10, 10, 10);
         assertEquals(ms(10.0), RegionThrottle.mainThreadRegionNanos(regions, 8));
         long budget = RegionThrottle.effectiveBudgetNanos(ms(40.0),
@@ -250,7 +236,4 @@ class RegionThrottleTest {
         assertEquals(ms(30.0), RegionThrottle.mainThreadRegionNanos(regionsThatTook(30, 2, 2), 3));
     }
 
-    // parallelLanes is deliberately not tested here: it reads Config, which cannot be loaded
-    // outside a running game. It is the wiring, and the lane count it produces is covered above
-    // by passing lanes explicitly.
 }

@@ -122,8 +122,6 @@ class SablePatchBytecodeTest {
         PatchTestKit.useHierarchy(this.hierarchy);
     }
 
-    // ---- sable.level-accelerator.worker-chunk-reads ----
-
     @Test
     void workerChunkReadsRedirectsBothLevelGetChunkCallsAndNothingElse() {
         ClassNode node = SableStandIns.accelerator();
@@ -167,8 +165,6 @@ class SablePatchBytecodeTest {
         assertEquals(SablePatches.LEVEL_ACCELERATOR, top.getClassName());
     }
 
-    // ---- sable.level-accelerator.synchronized-cache ----
-
     @Test
     void synchronizedCacheLocksGetChunkIntIntAndClearCacheOnly() {
         ClassNode node = SableStandIns.accelerator();
@@ -203,8 +199,6 @@ class SablePatchBytecodeTest {
         assertEquals(List.of("clearCache:true", "getChunk:true"), probed());
         assertFalse(Thread.holdsLock(accelerator), "the monitor is released on the way out");
     }
-
-    // ---- sable.physics-system.serialize-block-changes ----
 
     @Test
     void serializeBlockChangesLocksHandleBlockChangeAndWrapsTheTickAndStep() {
@@ -267,8 +261,6 @@ class SablePatchBytecodeTest {
         assertEquals(List.of(1, 2, 3), Probe.hits().get(0).values());
     }
 
-    // ---- sable.common-events.batch-physics-updates ----
-
     @Test
     void batchPhysicsUpdatesRedirectsOnlyThePhysicsSystemCall() {
         ClassNode node = SableStandIns.commonEvents();
@@ -319,8 +311,6 @@ class SablePatchBytecodeTest {
         return text.substring(text.indexOf('\n') + 1);
     }
 
-    // ---- sable.rapier-pipeline.worker-neighbor-reads ----
-
     @Test
     void neighborReadsRedirectsServerLevelGetBlockStateInHandleBlockChangeOnly() {
         ClassNode node = SableStandIns.rapierPipeline();
@@ -359,7 +349,8 @@ class SablePatchBytecodeTest {
 
         List<String> was = PatchTestKit.text(PatchTestKit.byKey(before, HANDLE_BLOCK_CHANGE))
             .lines().map(String::strip).toList();
-        List<String> now = PatchTestKit.text(PatchTestKit.byKey(node, HANDLE_BLOCK_CHANGE))
+        List<String> now = PatchTestKit.text(PatchTestKit.byKey(
+            PatchTestKit.withoutBridges(node), HANDLE_BLOCK_CHANGE))
             .lines().map(String::strip).toList();
         assertEquals(1, was.stream().filter(SERVER_LEVEL_GET_BLOCK_STATE_CALL::equals).count());
         assertEquals(1, was.stream().filter(LEVEL_GET_BLOCK_STATE_CALL::equals).count());
@@ -403,8 +394,6 @@ class SablePatchBytecodeTest {
             "handleBlockChange", unpatched, null, null, 1, 2, 3, null, null)).getClassName());
     }
 
-    // ---- sable.rapier-pipeline.serialize-scene-chunks ----
-
     @Test
     void serializeSceneChunksLocksEveryNativeSceneEditInThePipeline() {
         ClassNode node = SableStandIns.rapierPipeline();
@@ -437,8 +426,6 @@ class SablePatchBytecodeTest {
         assertEquals(List.of(4, 5, 6), Probe.hits().get(1).values());
     }
 
-    // ---- sable.voxel-neighborhood.synchronized-memo ----
-
     @Test
     void synchronizedMemoLocksIsSolidAndIsFullBlockOnly() {
         ClassNode node = SableStandIns.voxelNeighborhood();
@@ -467,8 +454,6 @@ class SablePatchBytecodeTest {
         // Static synchronized methods lock the class, shared by every caller.
         assertEquals(List.of("isSolid:true", "isFullBlock:true", "isLiquid:false"), probed());
     }
-
-    // ---- Every patch of a class together, as CompatPatchPlugin.postApply runs them ----
 
     static Stream<Arguments> targets() {
         return Stream.of(
@@ -634,8 +619,6 @@ class SablePatchBytecodeTest {
         PatchTestKit.assertApplied(again.get(1));
         PatchTestKit.assertUnchanged(once, node);
     }
-
-    // ---- Shapes a patch must refuse, leaving the class byte for byte as it was ----
 
     static Stream<Arguments> unfit() {
         return Stream.of(

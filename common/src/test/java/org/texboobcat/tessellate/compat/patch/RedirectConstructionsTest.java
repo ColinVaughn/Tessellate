@@ -1047,7 +1047,6 @@ class RedirectConstructionsTest {
         }
     }
 
-    /** The test's symbol table: one call per method, read back by {@link SymbolTable}. */
     @SuppressWarnings("unused")
     static final class Symbols {
         private Symbols() {

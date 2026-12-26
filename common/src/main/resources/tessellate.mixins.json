@@ -103,6 +103,7 @@
     "FlowingFluidMixin",
     "ClassTreeIdRegistryMixin",
     "RecipeCacheMixin",
+    "IngredientMixin",
     "InfestedBlockMixin",
     "StructureCheckMixin",
     "ObjectiveCriteriaMixin",

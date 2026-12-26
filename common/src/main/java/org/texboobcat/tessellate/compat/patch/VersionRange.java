@@ -7,24 +7,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A Maven-style version range, such as {@code [1.0.4,2.0.6]}, {@code [2.0.6]}, {@code 2.0.6} or
- * {@code *}. Several ranges can be joined with commas between brackets:
- * {@code [1.0,1.3),[2.0,)}.
+ * A Maven-style version range, such as {@code [1.0.4,2.0.6]}, {@code [2.0.6]}, {@code 2.0.6},
+ * {@code *} or {@code [1.0,1.3),[2.0,)}.
  *
- * Versions compare segment by segment: numbers numerically, other text alphabetically, and a
- * pre-release ({@code 2.0.0-beta.1}) sorts before its release, its identifiers ordered as in
- * semver. A release segment splits between digits and letters, so {@code 2.0.7a} comes after
- * {@code 2.0.7} and outside {@code [1.0,2.0.6]}. Build metadata after {@code +} is ignored, so
- * {@code 2.0.6+mc1.21.1} equals {@code 2.0.6}. Unlike Maven, an excluded upper bound also
+ * Pre-releases sort before their release, as in semver, and build metadata after {@code +} is
+ * ignored. {@code 2.0.7a} comes after {@code 2.0.7}. Unlike Maven, an excluded upper bound also
  * excludes its own pre-releases: {@code [1.0,2.0)} does not contain {@code 2.0.0-beta.1}.
  *
- * A version whose pre-release part is itself a dotted version of numbers, such as
- * {@code 1.21.1-3.0.0} or {@code 1.21-2.0}, is almost certainly {@code <mc version>-<mod version>}.
- * Read as a pre-release of {@code 1.21.1} it would sort inside {@code [1.0.4,2.0.6]}, so
- * {@link #contains} refuses it from every range but {@code *}: the patch is reported unsupported
- * rather than applied to an unaudited release. That also refuses the rare semver pre-release made
- * only of numbers, such as {@code 1.0.0-0.3.7}; a pre-release with a word ({@code 2.0.0-beta.1},
- * {@code 2.0.0-rc.1}) or a single number ({@code 1.0.0-1}) is unaffected.
+ * A version such as {@code 1.21.1-3.0.0} is almost certainly {@code <mc version>-<mod version>}.
+ * Read as a pre-release of {@code 1.21.1} it would sort inside {@code [1.0.4,2.0.6]}, so {@link
+ * #contains} refuses it from every range but {@code *}. That also refuses the rare semver
+ * pre-release made only of numbers, such as {@code 1.0.0-0.3.7}.
  */
 public final class VersionRange {
 
@@ -170,7 +163,6 @@ public final class VersionRange {
         return this.spec;
     }
 
-    /** Compares two version strings; see the class comment for the ordering. */
     public static int compare(String left, String right) {
         List<Segment> a = segments(left);
         List<Segment> b = segments(right);

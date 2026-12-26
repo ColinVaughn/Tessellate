@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RegionizerLinkTest {
 
     // Shift 0: a chunk is a cell.
-    private final RegionizerSplitTest.Recorder events = new RegionizerSplitTest.Recorder();
+    private final RegionizerTest.Recorder events = new RegionizerTest.Recorder();
     private final Regionizer regions = new Regionizer(0, 2, this.events);
     private final Object ship = new Object();
 

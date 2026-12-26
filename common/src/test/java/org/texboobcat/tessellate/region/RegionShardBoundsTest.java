@@ -5,10 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// Shard selection for bounding-box queries.
-//
-// The failure this guards against is silent: selecting one cell too few omits the entities in
-// the shard that was never visited, with no exception and no log line.
+// Selecting one cell too few silently omits the entities in it.
 class RegionShardBoundsTest {
 
     private static final int SHIFT = 2; // 4x4 chunks per cell, i.e. 64 blocks
@@ -59,9 +56,8 @@ class RegionShardBoundsTest {
 
     @Test
     void boxAtACellBoundarySelectsBothShards() {
-        // Cell 0 covers blocks 0..63, cell 1 starts at 64. A box ending at 63.5 reaches into
-        // cell 1 only because of the 2-block margin - which is exactly the case that silently
-        // drops entities if the margin is forgotten.
+        // Cell 0 covers blocks 0..63. A box ending at 63.5 reaches into cell 1 only because of the
+        // 2-block margin.
         assertEquals(0, RegionShardBounds.minCell(63.5, SHIFT));
         assertEquals(1, RegionShardBounds.maxCell(63.5, SHIFT));
     }

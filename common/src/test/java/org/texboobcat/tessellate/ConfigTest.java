@@ -108,5 +108,10 @@ class ConfigTest {
 
         assertEquals("https://example.invalid/rules", Config.compatibilityRulesEndpoint);
         assertEquals("read-key", Config.compatibilityRulesApiKey);
+
+        Config.configureCompatibilityRules(" ", "");
+
+        assertEquals("", Config.compatibilityRulesEndpoint);
+        assertEquals("", Config.compatibilityRulesApiKey);
     }
 }

@@ -12,9 +12,7 @@ import java.util.Arrays;
  */
 public enum CallKind {
 
-    /** An instance method of a class ({@code invokevirtual}); the hook takes the receiver first. */
     VIRTUAL(Opcodes.INVOKEVIRTUAL, true),
-    /** An interface method ({@code invokeinterface}); the hook takes the receiver first. */
     INTERFACE(Opcodes.INVOKEINTERFACE, true),
     /**
      * A static method of a class or an interface ({@code invokestatic}). The hook's descriptor is

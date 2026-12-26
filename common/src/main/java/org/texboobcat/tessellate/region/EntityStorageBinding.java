@@ -11,17 +11,13 @@ import net.minecraft.world.level.entity.Visibility;
 import org.texboobcat.tessellate.mixin.accessor.PersistentEntitySectionManagerAccessor;
 import org.texboobcat.tessellate.mixin.accessor.ServerLevelEntityManagerAccessor;
 
-// Walks level to entity manager to section storage, through the accessor mixins.
-//
-// Lives outside the mixin package on purpose: that package is owned by the mixin config, and a
-// plain class inside it cannot be referenced directly. Accessor interfaces are the
-// exception and are meant to be called from outside, which is what this does.
+// Outside the mixin package, because Mixin does not allow a plain class in there to be referenced
+// directly.
 public final class EntityStorageBinding {
 
     private EntityStorageBinding() {
     }
 
-    // Returns the level's sharded storage, or null when the split is not enabled.
     public static RegionShardedEntityStorage<?> shardedStorageOf(ServerLevel level) {
         PersistentEntitySectionManager<?> manager =
             ((ServerLevelEntityManagerAccessor) level).tessellate$getEntityManager();
@@ -30,7 +26,6 @@ public final class EntityStorageBinding {
         return storage instanceof RegionShardedEntityStorage<?> sharded ? sharded : null;
     }
 
-    // The level's own entity callbacks, used to replay callbacks a worker deferred.
     @SuppressWarnings("unchecked")
     public static LevelCallback<Entity> callbacksOf(ServerLevel level) {
         PersistentEntitySectionManager<?> manager =
@@ -39,7 +34,6 @@ public final class EntityStorageBinding {
             ((PersistentEntitySectionManagerAccessor) manager).tessellate$getCallbacks();
     }
 
-    // Copies the chunks vanilla has confirmed as entity-ticking.
     public static void copyTickingChunks(ServerLevel level, LongSet target) {
         PersistentEntitySectionManager<?> manager =
             ((ServerLevelEntityManagerAccessor) level).tessellate$getEntityManager();

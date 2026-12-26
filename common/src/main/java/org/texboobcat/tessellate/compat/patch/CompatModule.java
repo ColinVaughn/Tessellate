@@ -40,7 +40,6 @@ public interface CompatModule {
      */
     String anchorMixin();
 
-    /** Hooks installed when Tessellate starts, recorded with the patches; none by default. */
     default List<RuntimeHook> runtimeHooks() {
         return List.of();
     }

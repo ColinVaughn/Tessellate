@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
-// Cumulative proof of where regional work actually ran and whether it overlapped.
 public final class PhaseStats {
 
     interface WorkerMarker {

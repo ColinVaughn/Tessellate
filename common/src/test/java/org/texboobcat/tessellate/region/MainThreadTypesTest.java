@@ -12,7 +12,6 @@ import org.texboobcat.tessellate.api.TessellateApi;
 
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,11 +53,6 @@ class MainThreadTypesTest {
             MainThreadTypes.Source.CONFIG, "")));
         assertTrue(entries.contains(new MainThreadTypes.Entry("entity", "minecraft:frog",
             MainThreadTypes.Source.REMOTE, "")));
-    }
-
-    @Test
-    void apiVersionIsCurrent() {
-        assertEquals(3, TessellateApi.apiVersion());
     }
 
     @Test

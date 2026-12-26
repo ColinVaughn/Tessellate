@@ -75,8 +75,6 @@ public final class PatchTestKit {
     private PatchTestKit() {
     }
 
-    // ---- Building stand-ins ----
-
     /** A public class extending {@code Object}. Names are internal names (slashes). */
     public static ClassNode newClass(String name, String... interfaces) {
         return newClass(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, name, "java/lang/Object",
@@ -94,7 +92,6 @@ public final class PatchTestKit {
         return node;
     }
 
-    /** A public interface with no members. */
     public static ClassNode newInterface(String name, String... interfaces) {
         return newClass(Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, name,
             "java/lang/Object", interfaces);
@@ -147,12 +144,10 @@ public final class PatchTestKit {
         return writer.toByteArray();
     }
 
-    /** A deep copy, for before/after comparisons. */
     public static ClassNode copy(ClassNode node) {
         return read(bytes(node));
     }
 
-    /** Builds a method body one instruction at a time. */
     public static final class Code {
         private final ClassNode owner;
         private final MethodNode method;
@@ -329,9 +324,6 @@ public final class PatchTestKit {
         }
     }
 
-    // ---- Finding things ----
-
-    /** The method with this name and descriptor; fails the test if absent. */
     public static MethodNode method(ClassNode node, String name, String desc) {
         return node.methods.stream()
             .filter(method -> method.name.equals(name) && method.desc.equals(desc))
@@ -339,7 +331,6 @@ public final class PatchTestKit {
             .orElseThrow(() -> new AssertionError("no method " + name + desc + " in " + node.name));
     }
 
-    /** The only method with this name; fails the test if there are none or several. */
     public static MethodNode method(ClassNode node, String name) {
         List<MethodNode> found = node.methods.stream()
             .filter(method -> method.name.equals(name)).toList();
@@ -363,8 +354,6 @@ public final class PatchTestKit {
     public static List<MethodNode> select(MethodQuery query, ClassNode node) {
         return query.select(node, new PatchContext(node.name.replace('/', '.')));
     }
-
-    // ---- Applying patches ----
 
     /**
      * Every registered patch for a target class, in registry order. Fails if there is none, so a
@@ -428,12 +417,9 @@ public final class PatchTestKit {
         assertTrue(record.changes().isEmpty(), "a failed patch reports no changes");
     }
 
-    /** Clears {@link PatchLedger}, which is global. */
     public static void resetLedger() {
         PatchLedger.clear();
     }
-
-    // ---- Comparing before and after ----
 
     /** The method's access flags and code as text, for exact comparisons. */
     public static String text(MethodNode method) {
@@ -472,7 +458,8 @@ public final class PatchTestKit {
      * ("added"). Also fails if methods were removed or reordered, or if anything outside the
      * methods changed.
      */
-    public static Map<String, String> changedMethods(ClassNode before, ClassNode after) {
+    public static Map<String, String> changedMethods(ClassNode before, ClassNode patched) {
+        ClassNode after = withoutBridges(patched);
         List<String> beforeKeys = before.methods.stream().map(PatchTestKit::key).toList();
         List<String> kept = after.methods.stream().map(PatchTestKit::key)
             .filter(beforeKeys::contains).toList();
@@ -529,7 +516,7 @@ public final class PatchTestKit {
     public static void assertCallsReplaced(ClassNode before, ClassNode after, String methodKey,
                                            String original, String replacement, int count) {
         String oldText = text(byKey(before, methodKey));
-        String newText = text(byKey(after, methodKey));
+        String newText = text(byKey(withoutBridges(after), methodKey));
         List<String> oldLines = oldText.lines().toList();
         List<String> newLines = newText.lines().toList();
         assertEquals(oldLines.size(), newLines.size(), methodKey + " instruction count");
@@ -547,12 +534,42 @@ public final class PatchTestKit {
         assertEquals(count, replaced, "calls replaced in " + methodKey);
     }
 
+    /**
+     * A copy of the class with calls to the bridges {@link PatchOp#redirectCalls} adds for a
+     * widened receiver replaced by the hook calls they make, and the bridges removed. Fails if a
+     * bridge does anything but pass its arguments on.
+     */
+    public static ClassNode withoutBridges(ClassNode node) {
+        ClassNode copy = copy(node);
+        Map<String, MethodInsnNode> hooks = new LinkedHashMap<>();
+        for (MethodNode method : List.copyOf(copy.methods)) {
+            if (!method.name.startsWith("tessellate$redirect$")) {
+                continue;
+            }
+            List<MethodInsnNode> calls = calls(method);
+            assertEquals(1, calls.size(), key(method) + " calls");
+            assertEquals(Type.getArgumentTypes(method.desc).length + 2,
+                Arrays.stream(method.instructions.toArray())
+                    .filter(insn -> insn.getOpcode() >= 0).count(), key(method) + " instructions");
+            hooks.put(key(method), calls.get(0));
+            copy.methods.remove(method);
+        }
+        for (MethodNode method : copy.methods) {
+            for (MethodInsnNode call : calls(method)) {
+                MethodInsnNode hook = call.owner.equals(copy.name)
+                    ? hooks.get(call.name + call.desc) : null;
+                if (hook != null) {
+                    method.instructions.set(call, hook.clone(Map.of()));
+                }
+            }
+        }
+        return copy;
+    }
+
     public static MethodNode byKey(ClassNode node, String methodKey) {
         return node.methods.stream().filter(method -> key(method).equals(methodKey)).findFirst()
             .orElseThrow(() -> new AssertionError("no method " + methodKey + " in " + node.name));
     }
-
-    // ---- Verifying ----
 
     /**
      * Verifies every method with ASM's {@link BasicVerifier}, then the whole class with
@@ -574,8 +591,6 @@ public final class PatchTestKit {
         assertEquals("", errors.toString(), node.name + " does not verify");
     }
 
-    // ---- The class hierarchy ----
-
     /**
      * Subtype answers read from the class files on the test class path, Minecraft's included,
      * standing in for Mixin's {@code ClassInfo}, which cannot read Minecraft classes in a unit
@@ -594,8 +609,6 @@ public final class PatchTestKit {
         RedirectCalls.hierarchy = hierarchy;
         return previous;
     }
-
-    // ---- Defining and running ----
 
     /** A loader that defines the given stand-ins, delegating everything else to the tests'. */
     public static StandInLoader loader(ClassNode... nodes) {
@@ -684,7 +697,6 @@ public final class PatchTestKit {
         return java.lang.invoke.MethodType.methodType(type).wrap().returnType();
     }
 
-    /** Calls the only constructor of {@code type}. */
     public static Object construct(Class<?> type, Object... args) throws Throwable {
         assertEquals(1, type.getDeclaredConstructors().length, "constructors of " + type);
         var constructor = type.getDeclaredConstructors()[0];

@@ -74,9 +74,9 @@ class CompatPatchPluginTest {
             String target = SablePatches.LEVEL_ACCELERATOR;
             String mixin = "org.texboobcat.tessellate.compat.mixin.SomeCompatMixin";
 
-            ClassNode first = ClassPatchTest.accelerator(true);
+            ClassNode first = ClassPatchTest.accelerator();
             postApply.invoke(plugin, target, first, mixin, null);
-            ClassNode second = ClassPatchTest.accelerator(true);
+            ClassNode second = ClassPatchTest.accelerator();
             postApply.invoke(plugin, target, second, mixin, null);
 
             for (Object record : PatchTestKit.isolatedRecords(loader)) {

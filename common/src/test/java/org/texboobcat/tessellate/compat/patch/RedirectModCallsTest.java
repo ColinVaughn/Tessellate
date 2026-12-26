@@ -7,6 +7,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -18,6 +19,7 @@ import org.objectweb.asm.util.CheckClassAdapter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -228,6 +230,78 @@ class RedirectModCallsTest {
                 "add", sym("add"), Expect.atLeast(1)))
             .build();
         assertFails(twice, "a call to add is already changed by another operation");
+    }
+
+    /**
+     * MixinExtras runs {@code @WrapOperation}, {@code @WrapWithCondition} and
+     * {@code @ModifyExpressionValue} after the patches, on call instructions it picked before
+     * them, and checks the other mod's handler against the call's argument types.
+     */
+    @Test
+    void aCallAnotherModIsAboutToWrapStaysInPlaceWithItsTypes() throws Exception {
+        ClassNode caller = read(caller());
+        MethodNode method = method(caller, "callVirtual");
+        MethodInsnNode queued = calls(method).get(1);
+        List<Type> types = operands(queued);
+
+        PatchRecord record = patch(PatchOp.redirectModCalls(MethodQuery.named("callVirtual"),
+            "testmod.Counter", "next", sym("next"), Expect.exactly(1))).apply(caller);
+
+        assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
+        assertTrue(method.instructions.contains(queued), "the queued call was removed");
+        assertEquals(types, operands(queued));
+        wrap(caller, method, queued);
+        assertEquals(2005, run(caller, "callVirtual", 5));
+        assertEquals(List.of("next testmod.Counter 5"), Hooks.CALLS);
+    }
+
+    @Test
+    void callsToOneHookShareABridge() throws Exception {
+        ClassNode caller = read(caller());
+        ClassPatch patch = patch(PatchOp.redirectModCalls(MethodQuery.named("callVirtual"),
+            "testmod.Counter", "next", sym("next"), Expect.exactly(1)));
+        int methods = caller.methods.size();
+        assertEquals(PatchRecord.Status.APPLIED, patch.apply(caller).status());
+        MethodInsnNode bridged = calls(method(caller, "callVirtual")).get(1);
+        MethodNode again = method(read(caller()), "callVirtual");
+        again.name = "callVirtualAgain";
+        caller.methods.add(again);
+
+        PatchRecord record = patch(PatchOp.redirectModCalls(MethodQuery.named("callVirtualAgain"),
+            "testmod.Counter", "next", sym("next"), Expect.exactly(1))).apply(caller);
+
+        assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
+        assertEquals(bridged.name, calls(again).get(1).name);
+        assertEquals(methods + 2, caller.methods.size());
+        assertEquals(1005, run(caller, "callVirtualAgain", 5));
+    }
+
+    // The types a call takes off the stack, receiver first.
+    private static List<Type> operands(MethodInsnNode call) {
+        List<Type> types = new ArrayList<>(Arrays.asList(Type.getArgumentTypes(call.desc)));
+        if (call.getOpcode() != Opcodes.INVOKESTATIC) {
+            types.add(0, Type.getObjectType(call.owner));
+        }
+        return types;
+    }
+
+    // What @WrapOperation does: moves the call into a method of its own and calls that instead.
+    private static void wrap(ClassNode node, MethodNode method, MethodInsnNode call) {
+        String desc = Type.getMethodDescriptor(Type.getReturnType(call.desc),
+            operands(call).toArray(Type[]::new));
+        MethodNode handler = new MethodNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
+            "wrapOperation$test", desc, null, null);
+        handler.visitVarInsn(Opcodes.ALOAD, 0);
+        handler.visitVarInsn(Opcodes.ILOAD, 1);
+        handler.visitMethodInsn(call.getOpcode(), call.owner, call.name, call.desc, call.itf);
+        handler.visitIntInsn(Opcodes.SIPUSH, 1000);
+        handler.visitInsn(Opcodes.IADD);
+        handler.visitInsn(Opcodes.IRETURN);
+        handler.visitMaxs(2, 2);
+        node.methods.add(handler);
+        method.instructions.insertBefore(call, new MethodInsnNode(Opcodes.INVOKESTATIC, node.name,
+            handler.name, desc, false));
+        method.instructions.remove(call);
     }
 
     private static byte[] util() {
@@ -513,7 +587,6 @@ class RedirectModCallsTest {
         }
     }
 
-    /** The test's symbol table: one call per method, read back by {@link SymbolTable}. */
     @SuppressWarnings("unused")
     static final class Symbols {
         private Symbols() {

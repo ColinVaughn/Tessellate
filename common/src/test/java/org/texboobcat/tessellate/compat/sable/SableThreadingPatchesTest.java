@@ -95,8 +95,6 @@ class SableThreadingPatchesTest {
         RegionWorkers.stop();
     }
 
-    // ---- The physics step ----
-
     @Test
     void aBlockChangeTheStepMakesIsAppliedWhenTheStepEnds() throws Throwable {
         // A collision callback breaking a block inside the native step; applying the change
@@ -184,8 +182,6 @@ class SableThreadingPatchesTest {
             "tickPipelinePhysics:true", "stepEnd:true"), probedWithTickets());
         assertSame(ticking.get(), change().thread(), "applied by the tick");
     }
-
-    // ---- sable.rapier-pipeline.worker-body-changes ----
 
     @Test
     void aWorkerPushingASubLevelDuringTheTickWaitsForTheTickToEnd() throws Throwable {
@@ -308,8 +304,6 @@ class SableThreadingPatchesTest {
         assertEquals(List.of("wakeUp:true"), probed());
     }
 
-    // ---- sable.voxel-memo.* ----
-
     @Test
     void theMemosAskForShapesWithoutTheLevel() {
         ClassNode solid = SableStandIns.solidMemo();
@@ -353,8 +347,6 @@ class SableThreadingPatchesTest {
         PatchTestKit.verify(node, SableStandIns.loader(node));
     }
 
-    // ---- sable.physics-tickets.concurrent-map ----
-
     @Test
     void theTicketMapIsConcurrent() throws Throwable {
         ClassNode node = SableStandIns.ticketManager();
@@ -372,8 +364,6 @@ class SableThreadingPatchesTest {
         assertEquals("it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap",
             other.get(manager).getClass().getName(), "only the ticket map is replaced");
     }
-
-    // ---- sable.sub-level-container.snapshot-reads ----
 
     @Test
     void subLevelLookupsFilterASnapshot() throws Throwable {
@@ -441,8 +431,6 @@ class SableThreadingPatchesTest {
         lookup.forEachRemaining(found::add);
         assertEquals(List.of("x", "y"), found);
     }
-
-    // ---- sable.rapier-pipeline.main-thread-contraptions ----
 
     @Test
     void contraptionsJoinTheSceneOnTheMainThreadInOrder() throws Throwable {
@@ -567,8 +555,6 @@ class SableThreadingPatchesTest {
         return system;
     }
 
-    // ---- sable.rapier-pipeline.worker-velocities ----
-
     @Test
     void aWorkerReadsAVelocityWithoutEnteringThePhysicsEngine() throws Throwable {
         ClassNode node = SableStandIns.rapierPipeline();
@@ -605,8 +591,6 @@ class SableThreadingPatchesTest {
         assertEquals(List.of(), probed());
     }
 
-    // ---- sable.physics-system.worker-objects ----
-
     @Test
     void aWorkerAddsAndRemovesObjectsUnderTheSystemsLock() throws Throwable {
         Object system = steppingSystem();
@@ -625,8 +609,6 @@ class SableThreadingPatchesTest {
         });
         assertEquals(List.of("addObject:true", "removeObject:true"), probed());
     }
-
-    // ---- sable.rapier-natives.serialize-calls ----
 
     @Test
     void everyNativeMethodButTheStepIsSynchronized() {

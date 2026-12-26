@@ -8,7 +8,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-class PatchLedgerParallelTest {
+class PatchLedgerTest {
 
     private static final String REQUIRED = "demo.events.batch";
     private static final String OPTIONAL = "demo.events.cache";
@@ -87,5 +87,18 @@ class PatchLedgerParallelTest {
         record(OPTIONAL, PatchRecord.Status.DISABLED);
 
         assertEquals(List.of(), PatchLedger.missingForParallel(List.of(DEMO)));
+    }
+
+    @Test
+    void theSummaryCountsPerMod() {
+        PatchLedger.modVersion("sable", "2.0.6");
+        PatchLedger.record(new PatchRecord("sable.a.b", "sable", "x", PatchRecord.Status.APPLIED,
+            "", List.of()));
+        PatchLedger.record(new PatchRecord("sable.c.d", "sable", "y", PatchRecord.Status.FAILED,
+            "gone", List.of()));
+        PatchLedger.record(new PatchRecord("sable.e.f", "sable", "z", PatchRecord.Status.PENDING,
+            "", List.of()));
+        assertEquals(List.of("sable 2.0.6: 1/3 applied, 1 not loaded yet (sable.c.d failed)"),
+            PatchLedger.summary());
     }
 }

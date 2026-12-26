@@ -3,22 +3,12 @@ package org.texboobcat.tessellate.region;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 
-// A RandomSource that gives every thread its own generator.
+// Gives every thread its own generator. Level.random is a LegacyRandomSource, which is not
+// thread-safe, and all region workers draw from it. RandomSource.createThreadSafe() would be
+// correct too, but every draw would contend on one AtomicLong.
 //
-// Level.random is a LegacyRandomSource, which is not thread-safe: it is a plain
-// mutable seed with no synchronisation, so two threads drawing from it concurrently corrupt each
-// other's sequences and can return values outside the documented range. Region workers all draw
-// from it constantly for mob AI, item movement, and block ticks, so it must be split before any of
-// them run in parallel.
-//
-// Vanilla's own RandomSource.createThreadSafe() would also be correct, but it
-// synchronises on a shared AtomicLong, so every draw from every region contends on one
-// cache line. A per-thread generator is both correct and uncontended.
-//
-// The cost is that the sequence of values is no longer reproducible from a single seed, since
-// it now depends on which thread drew which value. Vanilla's sequence was already not reproducible
-// in practice. Level.random is seeded from RandomSupport.generateUniqueSeed() at
-// construction, so nothing reproducible is lost.
+// Values cannot be reproduced from a seed. Vanilla seeds Level.random randomly, so they never
+// could.
 public final class ThreadLocalRandomSource implements RandomSource {
 
     public interface BlockRandomAccess {
@@ -45,12 +35,8 @@ public final class ThreadLocalRandomSource implements RandomSource {
         return get().forkPositional();
     }
 
-    // Seeds only the calling thread's generator.
-    //
-    // Vanilla callers use this to make a specific draw reproducible and then immediately draw
-    // from the same thread, so confining it to the caller preserves that. It cannot mean anything
-    // stronger here: reseeding every thread's generator from one thread would be a data race, which
-    // is the thing this class exists to remove.
+    // Seeds only the calling thread's generator. Vanilla seeds and then draws on the same thread;
+    // reseeding the generators of other threads would be a data race.
     @Override
     public void setSeed(long seed) {
         get().setSeed(seed);

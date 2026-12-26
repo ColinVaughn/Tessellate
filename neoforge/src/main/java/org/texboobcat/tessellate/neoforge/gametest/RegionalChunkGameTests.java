@@ -2,29 +2,45 @@ package org.texboobcat.tessellate.neoforge.gametest;
 
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.NonNullList;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingBookCategory;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.crafting.CompoundIngredient;
+import net.neoforged.neoforge.common.crafting.DataComponentIngredient;
+import net.neoforged.neoforge.common.crafting.DifferenceIngredient;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
+import org.texboobcat.tessellate.PlatformHooks;
+import org.texboobcat.tessellate.compat.fastsuite.RecipeIndex;
 import org.texboobcat.tessellate.gametest.CarriedEntityGameTestCases;
 import org.texboobcat.tessellate.gametest.EntityMoveGameTestCases;
 import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
 import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
 import org.texboobcat.tessellate.gametest.PoiGameTestCases;
+import org.texboobcat.tessellate.gametest.RecipeGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
 import org.texboobcat.tessellate.gametest.SlowRegionGameTestCases;
 
+import java.util.List;
 import java.util.UUID;
 
 @GameTestHolder("minecraft")
@@ -213,6 +229,36 @@ public final class RegionalChunkGameTests {
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 4800, batch = "unowned-piston")
     public static void movingPistonKeepsItsTimingBesideARunningRegion(GameTestHelper helper) {
         RegionalChunkGameTestCases.movingPistonKeepsItsTimingBesideARunningRegion(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = RecipeGameTestCases.BATCH)
+    public static void aNewShapelessRecipeMatchesOnEveryThread(GameTestHelper helper) {
+        RecipeGameTestCases.aNewShapelessRecipeMatchesOnEveryThread(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = RecipeGameTestCases.BATCH)
+    public static void regionThreadsFindTheRecipesTheMainThreadFinds(GameTestHelper helper) {
+        RecipeGameTestCases.regionThreadsFindTheRecipesTheMainThreadFinds(helper);
+    }
+
+    // This one lists nothing: the undamaged sword is all that the first ingredient lists.
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = RecipeGameTestCases.BATCH)
+    public static void anIngredientThatListsTooLittleStillMatches(GameTestHelper helper) {
+        ItemStack damaged = new ItemStack(Items.IRON_SWORD);
+        damaged.setDamageValue(5);
+        Ingredient damagedSword = DifferenceIngredient.of(Ingredient.of(Items.IRON_SWORD),
+            DataComponentIngredient.of(true, new ItemStack(Items.IRON_SWORD)));
+        Ingredient swordOrStick = CompoundIngredient.of(damagedSword, Ingredient.of(Items.STICK));
+        RecipeHolder<?> recipe = new RecipeHolder<>(ResourceLocation.withDefaultNamespace("test"),
+            new ShapelessRecipe("", CraftingBookCategory.MISC, new ItemStack(Items.IRON_INGOT),
+                NonNullList.of(Ingredient.EMPTY, swordOrStick)));
+        RecipeIndex index = new RecipeIndex(List.of(recipe), PlatformHooks::listsAllItems);
+
+        helper.assertTrue(index.first(CraftingInput.of(1, 1, List.of(damaged)), helper.getLevel())
+            .isPresent(), "the damaged sword does not match");
+        helper.assertTrue(index.first(CraftingInput.of(1, 1, List.of(new ItemStack(Items.IRON_SWORD))),
+            helper.getLevel()).isEmpty(), "the undamaged sword matches");
+        helper.succeed();
     }
 
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 400, batch = "missed-turns")

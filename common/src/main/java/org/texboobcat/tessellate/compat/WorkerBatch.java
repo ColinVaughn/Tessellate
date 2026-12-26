@@ -20,18 +20,16 @@ import java.util.function.Consumer;
 
 /**
  * Buffers a region worker's calls into lock-guarded mod code and runs them under one lock
- * acquisition when the buffer fills or the region task ends, instead of contending once per call.
+ * acquisition when the buffer fills or the region task ends. Only for calls whose effects nothing
+ * reads before the task ends and whose order across threads doesn't matter; per-thread order is
+ * kept.
  *
- * Only for calls whose effects nothing reads before the task ends and whose order across
- * threads doesn't matter; per-thread order is kept. Non-batching threads (the main thread) use
- * {@link #runAhead} so they wait for at most one in-flight call rather than a whole batch.
- *
- * A worker must never be blocked on a lock held by a thread that may wait for the worker's
- * region: the region is released only after the batch is flushed. So a thread going ahead first
- * waits for the workers already taking a lock to let go, and workers that come later wait outside
- * the lock instead of on it. While a thread ahead waits for a region, or holds a lock it may wait
- * for regions under ({@link #enterExclusive}), workers hand their calls over rather than wait;
- * the next thread to take the lock through this class runs them first, in order.
+ * A worker must never be blocked on a lock held by a thread that may wait for the worker's region:
+ * the region is released only after the batch is flushed. So a thread going ahead first waits for
+ * the workers already taking a lock to let go, and later workers wait outside the lock. While a
+ * thread ahead waits for a region, or holds a lock it may wait for regions under ({@link
+ * #enterExclusive}), workers hand their calls over; the next thread to take the lock through this
+ * class runs them first, in order.
  */
 public final class WorkerBatch {
 
@@ -129,7 +127,6 @@ public final class WorkerBatch {
         INSTANCE.beginExclusive(lock);
     }
 
-    /** Ends {@link #enterExclusive}, running the calls handed over for {@code lock} meanwhile. */
     public static void exitExclusive(Object lock) {
         INSTANCE.endExclusive(lock);
     }
@@ -458,7 +455,6 @@ public final class WorkerBatch {
         }
     }
 
-    /** Calls handed over and not yet run, for tests. */
     int handedOverCount() {
         int count = 0;
         for (Queue<Runnable> calls : this.handedOver.values()) {

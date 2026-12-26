@@ -41,8 +41,6 @@ class CompatMixinRecordsTest {
     private static final String MERGED =
         "Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;";
 
-    // ---- Gating: what shouldApplyMixin records ----
-
     @Test
     void aCompatMixinInRangeWaitsForItsTarget() throws Throwable {
         Run run = run("", "2.0.6", mixin(TICK_MIXIN, "sable", SABLE_RANGE));
@@ -146,8 +144,6 @@ class CompatMixinRecordsTest {
         assertEquals(List.of(), run.ledger("sable.PlainMixin"));
     }
 
-    // ---- Checking injectors: what postApply records ----
-
     @Test
     void aMixinWithoutInjectorsIsAppliedOnceItApplies() throws Throwable {
         ClassNode accessor = mixin(TICK_MIXIN, "sable", SABLE_RANGE);
@@ -217,8 +213,6 @@ class CompatMixinRecordsTest {
         assertEquals(1, run.reads().get(), "reads of " + TICK_MIXIN);
         assertEquals(List.of(TICK_ID + "|APPLIED|"), run.ledger(TICK_ID));
     }
-
-    // ---- Mixin errors: what the error handler records ----
 
     @Test
     void aCompatMixinMixinCouldNotApplyIsRecordedFailed() throws Throwable {
@@ -296,8 +290,6 @@ class CompatMixinRecordsTest {
         tick.instructions.add(new InsnNode(Opcodes.RETURN));
         return node;
     }
-
-    // ---- Running the plugin in isolation ----
 
     private static Run run(String disable, String sableVersion, ClassNode... mixins)
         throws Throwable {

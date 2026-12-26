@@ -44,7 +44,6 @@ public final class SymbolTable {
         this.symbols = symbols;
     }
 
-    /** The symbols declared by a class, given by its binary name (dots or slashes). */
     public static SymbolTable of(String className) {
         String internal = className.replace('.', '/');
         return CACHE.computeIfAbsent(internal, SymbolTable::load);

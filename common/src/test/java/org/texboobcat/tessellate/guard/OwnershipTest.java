@@ -4,12 +4,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.texboobcat.tessellate.region.Region;
+import org.texboobcat.tessellate.region.RegionSectionPos;
 import org.texboobcat.tessellate.region.Regionizer;
 import org.texboobcat.tessellate.region.RegionizerListener;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,8 +35,7 @@ class OwnershipTest {
         return ((long) z << 32) | (x & 0xFFFFFFFFL);
     }
 
-    // Builds a region the same way the server does, through the regionizer, rather than reaching
-    // past the package boundary that keeps section ownership under the regionizer's control.
+    // Built through the regionizer, as section ownership is package-private.
     private static Region regionOwningOrigin() {
         Regionizer regionizer = new Regionizer(2, 2, RegionizerListener.NOOP);
         regionizer.queueAddChunk(0, 0);
@@ -141,5 +142,110 @@ class OwnershipTest {
 
         assertTrue(otherThreadSawMainThread[0], "a region binding must not leak to another thread");
         assertFalse(RegionThreadContext.onMainThread());
+    }
+
+    @Test
+    void nestedExitRestoresTheOuterBinding() {
+        Regionizer regionizer = new Regionizer(2, 2, RegionizerListener.NOOP);
+        regionizer.queueAddChunk(0, 0);
+        regionizer.queueAddChunk(400, 400);
+        regionizer.update();
+        Region outer = regionizer.regionForChunk(0, 0);
+        Region inner = regionizer.regionForChunk(400, 400);
+
+        RegionThreadContext.enter(outer, "minecraft:overworld");
+        RegionThreadContext.enter(inner, "minecraft:overworld");
+        assertSame(inner, RegionThreadContext.current());
+        RegionThreadContext.exit();
+        assertSame(outer, RegionThreadContext.current());
+        RegionThreadContext.exit();
+        assertNull(RegionThreadContext.currentBinding());
+    }
+
+    // Exactly one ring of spill is allowed. Less would report every entity that walks over a cell
+    // boundary, and more would miss real violations.
+
+    private static long cell(int x, int z) {
+        return RegionSectionPos.pack(x, z);
+    }
+
+    @Test
+    void mainThreadMayWriteAnyCell() {
+        assertTrue(Ownership.checkRegionCell(cell(1000, 1000), log, false));
+        assertEquals(0L, log.total());
+    }
+
+    @Test
+    void aRegionMayWriteItsOwnCell() {
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        assertTrue(Ownership.checkRegionCell(cell(0, 0), log, false));
+        assertEquals(0L, log.total());
+    }
+
+    @Test
+    void aRegionMayWriteOneCellBeyondItsOwn() {
+        // An entity can step across a cell boundary into any of the eight neighbors.
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                assertTrue(Ownership.checkRegionCell(cell(dx, dz), log, false),
+                    "neighbor [" + dx + ", " + dz + "] should be writable");
+            }
+        }
+        assertEquals(0L, log.total());
+    }
+
+    @Test
+    void aRegionMayNotWriteTwoCellsBeyondItsOwn() {
+        // Two cells out is further than an entity moves in one tick.
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        assertFalse(Ownership.checkRegionCell(cell(2, 0), log, false));
+        assertFalse(Ownership.checkRegionCell(cell(0, -2), log, false));
+        assertFalse(Ownership.checkRegionCell(cell(2, 2), log, false));
+        assertEquals(3L, log.total());
+    }
+
+    @Test
+    void strictModeThrowsInsteadOfLogging() {
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        assertThrows(RegionViolationException.class,
+            () -> Ownership.checkRegionCell(cell(9, 9), log, true));
+        assertEquals(0L, log.total(), "strict mode throws rather than recording");
+    }
+
+    @Test
+    void violationNamesTheCellAndTheRegion() {
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        Ownership.checkRegionCell(cell(5, -7), log, false);
+
+        assertEquals(1, log.entries().size());
+        ViolationLog.Entry entry = log.entries().get(0);
+        assertEquals(region.id(), entry.regionId());
+        assertEquals("minecraft:overworld", entry.levelKey());
+        assertEquals(5, entry.chunkX());
+        assertEquals(-7, entry.chunkZ());
+        assertEquals(Ownership.Mode.WRITE, entry.mode());
+    }
+
+    @Test
+    void repeatedViolationsFromOneSiteCollapse() {
+        Region region = regionOwningOrigin();
+        RegionThreadContext.enter(region, "minecraft:overworld");
+
+        for (int i = 0; i < 5; i++) {
+            Ownership.checkRegionCell(cell(20, 20), log, false);
+        }
+        assertEquals(5L, log.total());
+        assertEquals(1, log.distinctSites(), "one call site should not produce five entries");
     }
 }

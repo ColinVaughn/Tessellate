@@ -3,15 +3,8 @@ package org.texboobcat.tessellate.guard;
 import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionSectionPos;
 
-// The thread-ownership assertion layer.
-//
-// Resolution order, from the design:
-//
-// - main thread -> allowed
-// - current region owns the chunk -> allowed
-// - read of a chunk the region does not own, in its own level -> allowed, because the
-// separation buffer between regions is read-shared
-// - anything else -> violation
+// A region may touch the chunks it owns and read any other chunk of its own level, because the
+// buffer between regions is read-shared. The main thread may touch anything.
 public final class Ownership {
 
     public enum Mode {
@@ -54,19 +47,9 @@ public final class Ownership {
         return false;
     }
 
-    // Whether the current thread may write to the entity-storage shard for cell.
-    //
-    // Sharding gives a region exclusive ownership of its cells, but a worker legitimately writes
-    // one cell beyond them: an entity it ticks can step across a cell boundary, and the write lands
-    // in the neighboring shard. Two regions cannot both reach the same
-    // neighbor because the merge radius keeps distinct regions at least three cells apart while
-    // a tick's movement spills at most one. That is a bounded argument rather than an
-    // unconditional one, so it is checked rather than trusted.
-    //
-    // Reads are not checked. The buffer between regions is read-shared by design, and the read
-    // path is the hottest in the game.
-    //
-    // Returns true if the access is permitted
+    // A worker may write one cell beyond its region: an entity it ticks can step across the cell
+    // boundary. Two regions cannot reach the same cell, because the merge radius keeps them at
+    // least three cells apart. Reads are not checked; the read path is too hot.
     public static boolean checkRegionCell(long cell, ViolationLog log, boolean strict) {
         RegionThreadContext.Binding binding = RegionThreadContext.currentBinding();
         if (binding == null) {
@@ -106,13 +89,8 @@ public final class Ownership {
         return false;
     }
 
-    // Reports the main thread touching state a region worker is currently using.
-    //
-    // The mirror image of checkRegionCell, and the one that matters for enabling
-    // parallel ticking. With independent region loops there is no phase in which no worker is
-    // running, so every main-thread code path that touches region-owned state has to lease the
-    // region first. Enumerating those paths by reading the server is hopeless; this makes the
-    // server enumerate them, the same way the entity-section diagnostic found the original blocker.
+    // With independent region loops a region can always be running, so every main-thread path that
+    // touches region-owned state has to lease the region first. This reports the ones that do not.
     public static void reportMainThreadRace(String levelKey, int regionId, long cell,
                                             ViolationLog log, boolean strict) {
         String site = callSite();
@@ -128,10 +106,7 @@ public final class Ownership {
 
     private static final String SELF = Ownership.class.getName();
 
-    // First stack frame outside this class, which is the code that actually made the access.
-    //
-    // Filtered on this class rather than on a package prefix: a prefix filter would also skip
-    // legitimate callers that happen to live in the same package.
+    // Skips only this class: skipping the package would hide callers that live in it.
     private static String callSite() {
         return StackWalker.getInstance()
             .walk(frames -> frames

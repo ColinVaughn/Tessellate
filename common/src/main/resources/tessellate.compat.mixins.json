@@ -9,6 +9,8 @@
     "SableAnchorMixin",
     "create.CriterionTriggerBaseMixin",
     "create.WorldAttachedMixin",
+    "fastsuite.AuxRecipeManagerMixin",
+    "fastsuite.CachedRecipeListMixin",
     "hungerstrike.ExtendedPlayerMixin",
     "jade.BlockAccessorImplMixin",
     "jade.EntityAccessorImplMixin",

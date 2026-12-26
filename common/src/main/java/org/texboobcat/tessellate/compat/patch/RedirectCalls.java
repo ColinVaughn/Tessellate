@@ -6,6 +6,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.service.ServiceNotAvailableError;
@@ -23,7 +24,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 
-/** {@link PatchOp#redirectCalls}: swaps matching calls for a static hook with the same stack. */
+/**
+ * {@link PatchOp#redirectCalls}: turns matching calls into calls of a static hook with the same
+ * stack.
+ *
+ * Calls are edited in place. MixinExtras applies other mods' {@code @WrapOperation},
+ * {@code @WrapWithCondition} and {@code @ModifyExpressionValue} after the patches, to instructions
+ * it picked before them: replacing one it holds cuts the method's instruction list, and a call
+ * taking other types than the original fails its handler checks.
+ */
 final class RedirectCalls implements PatchOp {
 
     // (sub, super) internal names -> is subtype, or null if unknown, which every caller treats as
@@ -38,7 +47,6 @@ final class RedirectCalls implements PatchOp {
     /** A call to redirect: one named by a symbol table, or a method of the patched mod's own. */
     sealed interface Call {
 
-        /** The call as it appears in the bytecode, given the resolved hook. */
         MemberRef resolve(PatchContext context, MemberRef hook);
 
         record Symbol(Sym sym) implements Call {
@@ -93,7 +101,7 @@ final class RedirectCalls implements PatchOp {
         }
         int found = 0;
         for (MethodNode method : scope) {
-            found += stageMethod(method, originals, target, context);
+            found += stageMethod(node, method, originals, target, context);
         }
         if (!this.expect.accepts(found)) {
             context.fail("redirect " + this.calls + " in " + this.in + ": expected " + this.expect
@@ -176,7 +184,6 @@ final class RedirectCalls implements PatchOp {
         return found;
     }
 
-    // The class's own lambda bodies, by name and descriptor.
     private static Map<String, MethodNode> ownLambdas(ClassNode node) {
         Map<String, MethodNode> own = new HashMap<>();
         for (MethodNode method : node.methods) {
@@ -187,7 +194,6 @@ final class RedirectCalls implements PatchOp {
         return own;
     }
 
-    // The lambda bodies of class {@code owner} that an invokedynamic in {@code method} names.
     private static List<MethodNode> lambdasNamedIn(MethodNode method, String owner,
                                                    Map<String, MethodNode> own) {
         List<MethodNode> named = new ArrayList<>();
@@ -248,8 +254,8 @@ final class RedirectCalls implements PatchOp {
         return originals;
     }
 
-    private static int stageMethod(MethodNode method, List<MemberRef> originals, MemberRef target,
-                                   PatchContext context) {
+    private static int stageMethod(ClassNode node, MethodNode method, List<MemberRef> originals,
+                                   MemberRef target, PatchContext context) {
         int found = 0;
         for (AbstractInsnNode insn : method.instructions) {
             if (originals.stream().noneMatch(original -> original.matches(insn))) {
@@ -262,11 +268,82 @@ final class RedirectCalls implements PatchOp {
             }
             found++;
             MemberRef replaced = MemberRef.of(insn);
-            context.stage(() -> method.instructions.set(insn, target.toInsn()));
+            context.stage(() -> retarget((MethodInsnNode) insn, exact(node, replaced, target)));
             context.note("redirected " + replaced.name() + " in " + method.name + " to "
                 + simpleOwner(target) + "." + target.name());
         }
         return found;
+    }
+
+    private static void retarget(MethodInsnNode insn, MemberRef target) {
+        insn.setOpcode(target.opcode());
+        insn.owner = target.owner();
+        insn.name = target.name();
+        insn.desc = target.desc();
+        insn.itf = target.itf();
+    }
+
+    // The hook, or a bridge to it in the patched class if the hook widens the call's receiver.
+    private static MemberRef exact(ClassNode node, MemberRef original, MemberRef hook) {
+        List<Type> arguments = new ArrayList<>(Arrays.asList(original.argumentTypes()));
+        if (!original.isStatic()) {
+            arguments.add(0, Type.getObjectType(original.owner()));
+        }
+        String desc = Type.getMethodDescriptor(original.returnType(),
+            arguments.toArray(Type[]::new));
+        if (desc.equals(hook.desc())) {
+            return hook;
+        }
+        String base = "tessellate$redirect$" + hook.name();
+        String name = base;
+        for (int i = 2; ; i++) {
+            MethodNode existing = method(node, name, desc);
+            if (existing == null) {
+                node.methods.add(bridge(name, desc, hook));
+                break;
+            }
+            if (calls(existing, hook)) {
+                break;
+            }
+            name = base + "$" + i;
+        }
+        return new MemberRef(Opcodes.INVOKESTATIC, node.name, name, desc,
+            (node.access & Opcodes.ACC_INTERFACE) != 0);
+    }
+
+    private static MethodNode method(ClassNode node, String name, String desc) {
+        for (MethodNode method : node.methods) {
+            if (method.name.equals(name) && method.desc.equals(desc)) {
+                return method;
+            }
+        }
+        return null;
+    }
+
+    private static boolean calls(MethodNode method, MemberRef hook) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (hook.matches(insn)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Synthetic, so that method queries skip it.
+    private static MethodNode bridge(String name, String desc, MemberRef hook) {
+        MethodNode bridge = new MethodNode(
+            Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, name, desc, null,
+            null);
+        int local = 0;
+        for (Type argument : Type.getArgumentTypes(desc)) {
+            bridge.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
+            local += argument.getSize();
+        }
+        bridge.instructions.add(hook.toInsn());
+        Type result = Type.getReturnType(desc);
+        bridge.visitInsn(result.getOpcode(Opcodes.IRETURN));
+        bridge.visitMaxs(Math.max(local, result.getSize()), local);
+        return bridge;
     }
 
     // Why the hook can't replace the call, or null if it can without changing the stack.

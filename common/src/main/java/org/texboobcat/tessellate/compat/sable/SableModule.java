@@ -40,16 +40,14 @@ public final class SableModule implements CompatModule {
     }
 
     /**
-     * Each of these keeps a worker from waiting for the physics tick, which can itself wait for
-     * that worker's region. Without batching, a worker takes the physics system's lock for each
-     * block change and waits for it while the tick holds it. Without the lock, block changes
-     * reach the native scene during the step. Without the body-change guard, a worker's impulse
-     * waits inside native Rapier for the step, and without the recorded velocities so does its
-     * read of one, and a call it makes through a constraint, rope or box. Without serialized native calls, two threads corrupt the memory of the physics
-     * library before Sable 2.0.
+     * The physics tick can wait for a region, so that region's worker must never wait for the tick.
+     * It would without batching (for the system's lock), the body-change guard, the recorded
+     * velocities or the wait for handles (for native Rapier). Without the lock, block changes reach
+     * the native scene during the step. Without serialized native calls, two threads corrupt the
+     * physics library's memory before Sable 2.0.
      *
-     * The other two keep the main thread from moving and ticking a sub-level, and another region
-     * from changing it, while a worker is in the middle of it.
+     * The other two keep the main thread and other regions from changing a sub-level while a worker
+     * is in the middle of it.
      */
     @Override
     public List<String> requiredForParallel() {

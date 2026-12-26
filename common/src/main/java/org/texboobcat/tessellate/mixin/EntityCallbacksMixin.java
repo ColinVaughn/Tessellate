@@ -13,25 +13,12 @@ import org.texboobcat.tessellate.region.RegionTurn;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.SectionLeases;
 
-// Keeps per-region entity lists in step with the level's own tick list, and keeps every entity
-// lifecycle callback on the main thread.
-//
-// ServerLevel$EntityCallbacks is where vanilla adds to and removes from
-// entityTickList, and where PersistentEntitySectionManager reports that an entity
-// has moved to a different chunk section. Those transitions are exactly what a per-region list
-// needs. They are also where a single entity crossing a section writes half a dozen
-// level-global containers that are not thread-safe.
-//
-// So a worker does not run them at all: it queues them and the main thread replays them. See
-// DeferredEntityCallbacks for why that is one invariant rather than six concurrent
-// containers.
-//
-// The level is resolved through entity.level() rather than by reaching for the
-// enclosing ServerLevel instance, which an inner-class mixin cannot access cleanly.
+// An entity that crosses a section writes several level-wide containers that are not thread-safe,
+// so a worker queues these callbacks and the main thread replays them; see DeferredEntityCallbacks.
+// The level comes from entity.level(), as an inner-class mixin cannot reach the enclosing
+// ServerLevel.
 @Mixin(targets = "net.minecraft.server.level.ServerLevel$EntityCallbacks")
 public abstract class EntityCallbacksMixin {
-
-    // ---- deferral ----------------------------------------------------------------------------
 
     @Inject(method = "onCreated", at = @At("HEAD"), cancellable = true, order = 900)
     private void tessellate$deferCreated(Entity entity, CallbackInfo ci) {
@@ -68,11 +55,8 @@ public abstract class EntityCallbacksMixin {
         tessellate$deferIfOffThread(entity, DeferredEntityCallbacks.Kind.SECTION_CHANGE, ci);
     }
 
-    // Queues the callback and cancels it when a region worker raised it.
-    //
-    // Detection is on the worker thread type, not on the region binding: serial region ticking
-    // enters that binding on the main thread too, and testing the binding would defer everything
-    // even with parallel ticking off.
+    // Checks the thread and not the region binding, which serial ticking enters on the main thread
+    // too.
     private static void tessellate$deferIfOffThread(Entity entity, DeferredEntityCallbacks.Kind kind,
                                                  CallbackInfo ci) {
         LevelRegionIndex index = tessellate$index(entity);
@@ -89,11 +73,8 @@ public abstract class EntityCallbacksMixin {
         }
     }
 
-    // ---- per-region membership ---------------------------------------------------------------
-    //
-    // TAIL rather than HEAD, so a deferred callback updates region membership when it is replayed
-    // rather than when it was raised. Membership and the level's own lists therefore never
-    // disagree about which tick a transition happened on.
+    // At TAIL, so that a deferred callback updates the region when it is replayed, together with
+    // the level's own lists.
 
     @Inject(method = "onTickingStart", at = @At("TAIL"))
     private void tessellate$onTickingStart(Entity entity, CallbackInfo ci) {

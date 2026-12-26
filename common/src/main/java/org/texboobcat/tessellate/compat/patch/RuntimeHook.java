@@ -3,16 +3,12 @@ package org.texboobcat.tessellate.compat.patch;
 import java.util.Objects;
 
 /**
- * A change a {@link CompatModule} makes at startup rather than in bytecode, such as registering a
- * worker chunk resolver. It is recorded in the {@link PatchLedger} with the patches and honours the
- * same disable switch and version range; see {@link RuntimeHooks}.
+ * A change a {@link CompatModule} makes at startup rather than in bytecode.
  *
- * @param id      a patch-style id starting with the module's mod id and a dot
- * @param target  the mod class the hook relies on, for reports
- * @param failure what a failure means, such as {@code SubLevelContainer API not found}; the
- *                ledger records it followed by the exception
- * @param installer installs the hook; a lambda making one static call into a separate class, so
- *                  that building this record loads no game or mod class
+ * @param failure what a failure means, such as {@code SubLevelContainer API not found}; the ledger
+ * records it followed by the exception
+ * @param installer a lambda making one static call into a separate class, so that building this
+ * record loads no game or mod class
  */
 public record RuntimeHook(String id, String target, String failure, Installer installer) {
 

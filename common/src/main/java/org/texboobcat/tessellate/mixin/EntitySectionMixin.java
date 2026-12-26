@@ -15,16 +15,9 @@ import org.texboobcat.tessellate.region.RegionWorkers;
 import java.util.HashSet;
 import java.util.Set;
 
-// Diagnostic: names the main-thread code that mutates entity storage while a region worker is
-// running.
-//
-// Entity ticking on a worker reliably throws ConcurrentModificationException from
-// LivingEntity.pushEntities, which iterates an EntitySection's contents. The
-// iteration is the victim, so its stack trace does not name the writer. This does.
-//
-// It fires only while a region task is in flight and only off the worker threads, so it is
-// silent in serial mode and costs an AtomicInteger read otherwise. Each distinct call site
-// is reported once.
+// Diagnostic for a ConcurrentModificationException in LivingEntity.pushEntities, whose stack trace
+// names the reader and not the main-thread code that changed the section. Reports each call site
+// once, and only while a region task is in flight.
 @Mixin(EntitySection.class)
 public abstract class EntitySectionMixin {
 

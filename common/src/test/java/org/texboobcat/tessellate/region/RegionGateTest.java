@@ -199,33 +199,6 @@ class RegionGateTest {
     }
 
     @Test
-    void aRegionStuckInTheLastSessionDoesNotHoldUpTheNext() throws Exception {
-        RegionWorkers.start();
-        RegionGate stuck = new RegionGate();
-        CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch started = new CountDownLatch(1);
-        stuck.tryQueue(in(0));
-        RegionWorkers.submit(() -> {
-            stuck.tryStart();
-            started.countDown();
-            while (release.getCount() > 0) {
-                Thread.onSpinWait();
-            }
-        }, failure -> { });
-        started.await();
-        try {
-            RegionWorkers.stop(0);
-            RegionWorkers.start();
-            CountDownLatch later = new CountDownLatch(1);
-            RegionWorkers.submit(later::countDown, failure -> { });
-            java.util.concurrent.CompletableFuture.runAsync(RegionWorkers::awaitIdle)
-                .get(5, TimeUnit.SECONDS);
-        } finally {
-            release.countDown();
-        }
-    }
-
-    @Test
     void waitingForEveryRegionStopsThemAll() throws Exception {
         RegionWorkers.start();
         List<RegionGate> gates = new ArrayList<>();

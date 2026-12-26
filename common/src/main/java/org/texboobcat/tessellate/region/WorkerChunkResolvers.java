@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** The registered {@link WorkerChunkResolver}s, asked in registration order. */
 public final class WorkerChunkResolvers {
 
     private static final Logger LOGGER = LogUtils.getLogger();

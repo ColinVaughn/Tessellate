@@ -10,17 +10,11 @@ import org.texboobcat.tessellate.compat.patch.Sym;
 import java.util.List;
 
 /**
- * Patches that let Sable run on region workers (issue #31).
+ * Patches that let Sable run on region workers: they make worker reads non-loading and serialize
+ * the state its regions share.
  *
- * Sable's {@code LevelAccelerator} loads missing chunks (stalling on the main thread) and
- * caches the last chunk in two unsynchronized fields, and block changes reach the native physics
- * engine from whichever thread made them. These patches make worker reads non-loading and
- * serialize the shared state: the fixes from ryanhcode/sable#1514 plus the
- * {@code VoxelNeighborhoodState} memo caches, which that PR misses.
- *
- * Audited against every Sable release, 1.0.4 to 2.0.7, by the {@code compatAudit} Gradle task;
- * rerun it when Sable changes these classes. In game, a patch that no longer fits is skipped and
- * reported.
+ * Audited against every Sable release from 1.0.4 to 2.0.7 by the {@code compatAudit} Gradle task;
+ * rerun it when Sable changes these classes.
  */
 public final class SablePatches {
 
@@ -45,7 +39,6 @@ public final class SablePatches {
         "dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem";
     public static final String RAPIER_PIPELINE =
         "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline";
-    // The native methods of the physics library.
     public static final String RAPIER_NATIVES =
         "dev.ryanhcode.sable.physics.impl.rapier.Rapier3D";
     static final String PHYSICS_PIPELINE = "dev.ryanhcode.sable.api.physics.PhysicsPipeline";
@@ -246,7 +239,6 @@ public final class SablePatches {
             .op(PatchOp.synchronize(MethodQuery.named("isFullBlock"), Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.memoCollisionShape.
         ClassPatch.builder("sable.voxel-memo.solid-without-level")
             .mod(MOD_ID, VERSIONS)
             .target(VOXEL_SOLID_MEMO)
@@ -267,7 +259,6 @@ public final class SablePatches {
                 List.of(IS_COLLISION_SHAPE_FULL_BLOCK), HOOK_MEMO_FULL_BLOCK, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.concurrentMap.
         ClassPatch.builder("sable.physics-tickets.concurrent-map")
             .mod(MOD_ID, VERSIONS)
             .target(TICKET_MANAGER)
@@ -300,7 +291,6 @@ public final class SablePatches {
                 Expect.atLeast(1)))
             .build(),
 
-        // See SableHooks.deferContraptionAdd.
         ClassPatch.builder("sable.rapier-pipeline.main-thread-contraptions")
             .mod(MOD_ID, VERSIONS)
             .target(RAPIER_PIPELINE)
@@ -312,7 +302,6 @@ public final class SablePatches {
                 HOOK_DEFER_CONTRAPTION_REMOVE, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.deferImpulse.
         ClassPatch.builder(WORKER_BODY_CHANGES)
             .mod(MOD_ID, VERSIONS)
             .target(RAPIER_PIPELINE)
@@ -356,7 +345,7 @@ public final class SablePatches {
             .op(SableNativeCalls.OP)
             .build(),
 
-        // See SableHooks.leaseLinkedRegions and updateLinks. The lock has no other user.
+        // The lock has no other user.
         ClassPatch.builder(LEASE_REGIONS)
             .mod(MOD_ID, VERSIONS)
             .target(SERVER_CONTAINER)
@@ -366,7 +355,6 @@ public final class SablePatches {
                 HOOK_UPDATE_LINKS, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.recordVelocities.
         ClassPatch.builder(RECORD_VELOCITIES)
             .mod(MOD_ID, VERSIONS)
             .target(SERVER_CONTAINER)
@@ -376,7 +364,6 @@ public final class SablePatches {
                 Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.handleAdded.
         ClassPatch.builder(LEASE_FOR_HANDLES)
             .mod(MOD_ID, VERSIONS)
             .target(RAPIER_PIPELINE)
@@ -390,7 +377,6 @@ public final class SablePatches {
                 Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.addObject.
         ClassPatch.builder("sable.physics-system.worker-objects")
             .mod(MOD_ID, VERSIONS)
             .target(PHYSICS_SYSTEM)
@@ -406,7 +392,6 @@ public final class SablePatches {
                 Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.leaseMovedBlocks.
         ClassPatch.builder("sable.assembly-helper.lease-regions")
             .mod(MOD_ID, VERSIONS)
             .target(ASSEMBLY_HELPER)
@@ -416,7 +401,6 @@ public final class SablePatches {
                 Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.newPlotChunk.
         ClassPatch.builder("sable.level-plot.main-thread-chunks")
             .mod(MOD_ID, VERSIONS)
             .target(LEVEL_PLOT)
@@ -426,7 +410,6 @@ public final class SablePatches {
                 "newEmptyChunk", HOOK_NEW_PLOT_CHUNK, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.splitSubLevel.
         ClassPatch.builder("sable.sub-level.split-of-removed")
             .mod(MOD_ID, VERSIONS)
             .target(SERVER_SUB_LEVEL)
@@ -436,7 +419,6 @@ public final class SablePatches {
                 HOOK_SPLIT_SUB_LEVEL, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.savedLinearVelocity.
         ClassPatch.builder("sable.serializer.save-of-removed")
             .mod(MOD_ID, VERSIONS)
             .target(SUB_LEVEL_SERIALIZER)
@@ -447,7 +429,6 @@ public final class SablePatches {
                 "getAngularVelocity", HOOK_SAVED_ANGULAR_VELOCITY, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.skipRemoved.
         ClassPatch.builder("sable.physics-system.skip-removed-sub-levels")
             .mod(MOD_ID, VERSIONS)
             .target(PHYSICS_SYSTEM)
@@ -457,7 +438,6 @@ public final class SablePatches {
                 HOOK_SKIP_REMOVED, Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.skipUnseenChange.
         ClassPatch.builder("sable.rapier-pipeline.skip-unseen-changes")
             .mod(MOD_ID, VERSIONS)
             .target(RAPIER_PIPELINE)
@@ -467,7 +447,6 @@ public final class SablePatches {
                 Expect.exactly(1)))
             .build(),
 
-        // See SableHooks.poseBuffer.
         ClassPatch.builder("sable.rapier-pipeline.worker-pose-buffer")
             .mod(MOD_ID, VERSIONS)
             .target(RAPIER_PIPELINE)

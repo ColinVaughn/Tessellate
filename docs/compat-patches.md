@@ -205,6 +205,9 @@ hook ids that start with `<mod>.`, and every patch in its module's mod and versi
   hook's parameters are the original receiver followed by the original arguments, and it has the
   same return type. The receiver can be a supertype, such as `Level` for a call on `ServerLevel`,
   if Mixin's class hierarchy confirms it. If it cannot, the patch fails.
+  The call is edited in place, through a synthetic `tessellate$redirect$<hook>` bridge when the
+  receiver is widened, so another mod's `@WrapOperation` on the same call still applies, around
+  the hook.
 - `PatchOp.redirectModCalls` does the same for the target mod's own methods, which a symbol class
   cannot call. Pass a `CallKind`: `VIRTUAL` (the default), `INTERFACE` or `STATIC`. The method's
   descriptor is taken from the hook's, without the receiver for an instance call, so the mod's own
@@ -657,7 +660,7 @@ What this changes for players:
 Plain [compat mixins](#mixin-or-classpatch), not `ClassPatch`es: each is a self-contained injection
 and none is in a `CompatModule`. Ids are `<mod>.<class name>`. Their `@At` targets name no Minecraft
 members; Minecraft types in handlers and `@Shadow`s are remapped with the jar. `compatAudit` checks
-each one against every release in its range, for every loader the mod ships for: 131 releases in
+each one against every release in its range, for every loader the mod ships for: 132 releases in
 all. In-game testing has been on NeoForge, and not of every release.
 
 | Mod | Release | Mixins | Change |
@@ -666,8 +669,33 @@ all. In-game testing has been on NeoForge, and not of every release.
 | Lithostitched | 1.6.8 to 1.8.1 | `VillagerTypeMixin` | `VillagerType.TYPE_TO_TAG_CACHE` becomes a `ConcurrentHashMap`; villager lookups on workers fill it. |
 | Simple Voice Chat | 2.6.0 to 2.6.28 | `ServerProcessThreadMixin`, `ServerKeepAliveMixin`, `AudioSenderImplMixin` | The voice thread's connect and disconnect events, plugin callbacks and reconnect run through `MinecraftServer.execute`, in order. A connect or reconnect for a player who has left by then is dropped; disconnects always run. A player still online is leased first. The plugin API's `AUDIO_SENDERS` becomes a `ConcurrentHashMap`. |
 | Hunger Strike | 9.0.0 | `ExtendedPlayerMixin` | The static `startHungerMap`, written by every player tick, becomes a `ConcurrentHashMap`. Server player ticks run on the main thread, so this is defensive there; in singleplayer the client thread writes the same map. |
+| FastSuite | 6.0.7 | `CachedRecipeListMixin`, `AuxRecipeManagerMixin` | A region thread looks recipes up in an index instead of waiting for FastSuite's thread pool. See [FastSuite](#fastsuite). |
 
 Jade and Simple Voice Chat inject into javac-named lambdas, so a release that renames them is
 recorded as failed. Simple Voice Chat's keepalive lambda is `$3` up to 2.6.26 and `$5` from 2.6.27;
 the mixin names both. Simple Voice Chat reports its version as `1.21.1-2.6.24`, so its mixins set
 `versionPrefix = "1.21.1-"`.
+
+### FastSuite
+
+FastSuite replaces the recipe manager. For a recipe type with 100 or more recipes, it has a thread pool
+of its own try the recipes it knows to be thread-safe, waits for that, and then tries the others itself.
+That gives correct results on region threads, but handing the search over takes longer than most
+searches do, and regions already use the processors the pool needs.
+
+On a region thread, the two mixins replace the calls to the pool with `RecipeIndex`. It files each
+recipe under the items of the ingredient that accepts the fewest, and tries only those filed under an
+item of the input. FastSuite 7, for newer Minecraft versions, works in a similar way. Everything else
+is still FastSuite's: which recipes are thread-safe, trying the others after them, the order of the
+results and its config. The main thread still uses the pool.
+
+- Only the vanilla crafting, cooking and stonecutting classes are filed. A subclass can match what its
+  ingredients do not say, so it is tried every time.
+- NeoForge requires `getItems()` to be complete only of ingredients that are simple. "An iron sword,
+  but not an undamaged one" lists no item and accepts damaged swords. A recipe is not filed under such
+  an ingredient, and one that has no other is tried every time.
+- In FastSuite's unsafe mode the pool also tries recipes of mods. Those can read the level, which on a
+  thread of the pool waits for the main thread. Region threads try them themselves.
+
+Tessellate's own `IngredientMixin` makes `Ingredient.getStackingIds` safe on several threads, with or
+without FastSuite, which does the same.
