@@ -21,25 +21,19 @@ import java.util.function.Predicate;
 /**
  * Stack map frames that name an object under construction, for {@link RedirectConstructions}.
  *
- * A frame lists an uninitialized object as the label of the {@code new} that created it; in
- * ASM's tree that is a {@link LabelNode} whose next instruction, past labels, line numbers and
- * frames, is the {@code new}. Each frame inside the arguments of {@code new T(args)} lists the
- * two entries {@code new} and {@code dup} leave, under the arguments. When the rewrite removes
- * those instructions it removes the two entries from those frames too: the stack then holds
- * exactly what the frame says, less the object, and nothing else changes. A frame naming the
- * object anywhere else, such as in dead code after the construction, cannot be fixed that way, so
- * the construction is refused.
+ * A frame lists an uninitialized object as the label of the {@code new} that created it. Each frame
+ * inside the arguments of {@code new T(args)} lists the two entries {@code new} and {@code dup}
+ * leave, under the arguments, so removing those instructions means removing the two entries too. A
+ * frame naming the object anywhere else, such as in dead code after the construction, cannot be
+ * fixed that way, so the construction is refused.
  *
  * Frame entries count values, not slots (a {@code long} is one entry), as the analyzer's stack
- * does, so the object's stack depth there is its index here. A full frame ({@code F_FULL}, or
- * {@code F_NEW} when read expanded) lists its whole stack and stays a valid frame of the same
- * kind with two entries fewer; compressed frames are relative to the previous frame's locals only,
- * so later frames stay valid too. Any other kind cannot hold the pair and is refused.
+ * does. Only full frames ({@code F_FULL}, or {@code F_NEW} when read expanded) can hold the pair;
+ * compressed frames depend on the previous frame's locals only, so later ones stay valid.
  */
 final class ConstructionFrames {
 
     private final InsnList instructions;
-    // Where frames name each new instruction's object.
     private final Map<AbstractInsnNode, List<Entry>> entries = new IdentityHashMap<>();
 
     /** One frame entry naming an object: {@code label} at {@code index} of a local or stack. */
@@ -122,7 +116,6 @@ final class ConstructionFrames {
         return null;
     }
 
-    // A frame between the dup and the first instruction of the arguments.
     private static boolean startsAtFrame(AbstractInsnNode dup) {
         for (AbstractInsnNode insn = dup.getNext(); insn != null && insn.getOpcode() < 0;
              insn = insn.getNext()) {
@@ -152,7 +145,6 @@ final class ConstructionFrames {
                 return false;
             }
         }
-        // Two entries at two distinct indexes, both in range.
         return named.get(0).index() != named.get(1).index();
     }
 

@@ -27,20 +27,10 @@ import org.texboobcat.tessellate.region.MainThreadCalls;
 
 import java.util.function.BooleanSupplier;
 
-// Feeds entity-ticking status changes to the regionizer as they happen.
-//
-// Replaces the full rescan, which was O(loaded chunks) every tick. That measured 0.22 ms at
-// 137 ticking chunks and 0.55 ms at 361, about 1.5 us per loaded chunk. A real server with
-// 5,000 to 10,000 loaded chunks would have paid 7 to 15 ms per tick just to notice that nothing
-// had changed.
-//
-// onFullChunkStatusChange is called for both promotion and demotion, in each case with
-// the status the chunk is moving to, and both paths run on the main thread
-// (ChunkHolder.updateFutures is driven by ChunkMap.mainThreadExecutor). The
-// regionizer only queues here; the queue is applied in LevelRegionIndex.tick.
-//
-// A periodic full rescan still runs as a self-heal and cross-checks this path, so a missed
-// transition surfaces as a logged discrepancy rather than as a silently wrong region map.
+// Tells the regionizer about entity-ticking changes as they happen, because a full rescan every
+// tick takes 7 to 15 ms with 5,000 to 10,000 loaded chunks. Promotions and demotions both come
+// through onFullChunkStatusChange, on the main thread. A periodic rescan still checks for missed
+// ones.
 @Mixin(ChunkMap.class)
 public abstract class ChunkMapMixin {
 

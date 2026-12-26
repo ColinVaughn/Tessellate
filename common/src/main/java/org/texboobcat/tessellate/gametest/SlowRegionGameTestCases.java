@@ -108,7 +108,6 @@ import java.util.stream.Stream;
 public final class SlowRegionGameTestCases {
 
     public static final String BATCH = "slowRegions";
-    // For the test that switches the mode of the whole server.
     public static final String MODE_BATCH = "slowRegionModes";
     // For tests with a single worker. Each needs a batch of its own.
     public static final String ONE_WORKER_BATCH = "slowRegionsOneWorker";
@@ -116,7 +115,6 @@ public final class SlowRegionGameTestCases {
     // For regions that have to stop in the middle of their scheduled ticks.
     public static final String DUE_BATCH = "slowRegionsDue";
     public static final String ASK_BATCH = "askMainThread";
-    // For the test that needs throttling.
     public static final String THROTTLED_BATCH = "slowRegionsThrottled";
 
     private static final AtomicInteger RUNNING = new AtomicInteger();
@@ -194,7 +192,6 @@ public final class SlowRegionGameTestCases {
         return region == null ? null : index.stateFor(region);
     }
 
-    // What the server does for a player in the chunk. Returns how long it took.
     private static long need(LevelRegionIndex index, ChunkPos chunk) {
         long start = System.nanoTime();
         index.leaseChunk(chunk.toLong());
@@ -738,7 +735,6 @@ public final class SlowRegionGameTestCases {
         }
     }
 
-    // A region that is fast enough by itself, but has to make room for something else at times.
     public static void playersTickWhenTheirRegionMakesRoom(GameTestHelper helper,
             BiFunction<ServerLevel, String, ServerPlayer> playerFactory) {
         withOwnRegion(helper, 160, (index, chunk, sequence) -> {
@@ -792,7 +788,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // Something else keeps the only worker for whole server ticks.
     public static void playersTickWithoutAFreeWorker(GameTestHelper helper,
             BiFunction<ServerLevel, String, ServerPlayer> playerFactory) {
         withOwnRegion(helper, 160, (index, chunk, sequence) -> {
@@ -860,7 +855,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // The regions around a player who travels grow, shrink and merge.
     public static void playersTickWhileTheyTravel(GameTestHelper helper,
             BiFunction<ServerLevel, String, ServerPlayer> playerFactory) {
         withOwnRegion(helper, 2048, (index, chunk, sequence) -> {
@@ -1003,7 +997,6 @@ public final class SlowRegionGameTestCases {
             .map(tick -> ((CompoundTag) tick).getInt("t")).toList();
     }
 
-    // Repeaters do that whenever something changes beside them, also beside a region.
     public static void aLookAtScheduledTicksStopsTheirRegion(GameTestHelper helper) {
         withOwnRegion(helper, 5376, (index, chunk, sequence) -> {
             ServerLevel level = helper.getLevel();
@@ -1214,7 +1207,6 @@ public final class SlowRegionGameTestCases {
         }
     }
 
-    // Two slow regions become one and part again, each time in the middle of a pass.
     public static void slowRegionsMergeAndSplit(GameTestHelper helper) {
         withOwnRegion(helper, 544, (index, chunk, sequence) -> {
             int cell = 1 << index.regionizer().sectionShift();
@@ -1281,7 +1273,6 @@ public final class SlowRegionGameTestCases {
 
         private final ServerLevel level;
         private final BlockPos start;
-        // One entry for every tick of the region.
         private final List<String> states = Collections.synchronizedList(new ArrayList<>());
         private volatile boolean removed;
 
@@ -1324,7 +1315,6 @@ public final class SlowRegionGameTestCases {
             return piston.is(Blocks.STICKY_PISTON) && piston.getValue(PistonBaseBlock.EXTENDED);
         }
 
-        // Where the piston has its block when it is not moving.
         private boolean holdsItsBlock() {
             BlockState inFront = this.level.getBlockState(at(3, 0));
             return extended() || inFront.is(Blocks.STONE) || inFront.is(Blocks.MOVING_PISTON);
@@ -1425,7 +1415,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // Two regions become one and part again while one of them is behind. Neither circuit may notice.
     public static void redstoneStaysInStepWhenRegionsMergeAndSplit(GameTestHelper helper) {
         withOwnRegion(helper, 1280, (index, chunk, sequence) -> {
             ServerLevel level = helper.getLevel();
@@ -1654,7 +1643,6 @@ public final class SlowRegionGameTestCases {
             this.onTick.run();
         }
 
-        // Runs the callback in every scheduled tick of the block.
         private static void place(ServerLevel level, BlockPos pos, Runnable onTick) {
             level.setBlock(pos, Blocks.BARREL.defaultBlockState(), 2);
             level.setBlockEntity(new CallbackBarrel(pos, onTick));
@@ -1882,7 +1870,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // The main thread ticks it from then on.
     public static void aBlockEntityLeavesWithItsChunk(GameTestHelper helper) {
         withOwnRegion(helper, 3840, (index, chunk, sequence) -> {
             ServerLevel level = helper.getLevel();
@@ -2044,7 +2031,6 @@ public final class SlowRegionGameTestCases {
         }
     }
 
-    // As when a machine looks at its other end, and only its own end is force-loaded.
     public static void aWorkerGetsAChunkThatIsNotLoaded(GameTestHelper helper) {
         withOwnRegion(helper, 6528, (index, chunk, sequence) -> {
             ServerLevel level = helper.getLevel();
@@ -2096,7 +2082,6 @@ public final class SlowRegionGameTestCases {
         }
     }
 
-    // Observers and the like ask this of whatever changes beside them.
     public static void aWorkerAsksForTheScheduledTicksOfAnotherRegion(GameTestHelper helper) {
         withOwnRegion(helper, 6784, (index, chunk, sequence) -> {
             ServerLevel level = helper.getLevel();
@@ -2151,7 +2136,6 @@ public final class SlowRegionGameTestCases {
 
     private static final int STANDS = 40;
 
-    // The other region is busy with entities that move all the time.
     private static void besideABusyRegion(GameTestHelper helper, int chunksAway, Runnable onTick,
                                           TwoRegionTest test) {
         withOwnRegion(helper, chunksAway, (index, chunk, sequence) -> {
@@ -2208,7 +2192,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // For each section that a search there finds, whether it is the one of the level.
     private static List<Boolean> ownSection(ServerLevel level, BlockPos from, BlockPos to) {
         List<Boolean> found = new ArrayList<>();
         searchSections(EntityStorageBinding.shardedStorageOf(level),
@@ -2225,7 +2208,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // As for something that a moving structure takes along over a great distance.
     public static void aWorkerFindsEntitiesInAnotherRegion(GameTestHelper helper) {
         List<Integer> found = Collections.synchronizedList(new ArrayList<>());
         besideABusyRegion(helper, 7040, () -> work(1), (chunk, other, stands, sequence) -> {
@@ -2260,7 +2242,6 @@ public final class SlowRegionGameTestCases {
         List<Integer> found = Collections.synchronizedList(new ArrayList<>());
         AtomicReference<AABB> around = new AtomicReference<>();
         ServerLevel level = helper.getLevel();
-        // The busy region looks at its own entities, among which others come and go.
         Runnable look = () -> {
             work(1);
             found.add(level.getEntitiesOfClass(RestlessStand.class, around.get()).size());
@@ -2450,7 +2431,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // As aWorkerGetsAChunkThatIsNotLoaded, without regions that run on their own: the main thread waits for all of them.
     public static void aBarrierWorkerGetsAChunkThatIsNotLoaded(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         long misses = RegionTracker.unavailableChunks();
@@ -2550,7 +2530,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // Counts the ticks of its region that a delay and then another one take.
     private static final class DelayWatch extends LoggingTicker {
 
         private final ServerLevel level;
@@ -2754,7 +2733,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // Looks for a point of interest, as villagers do, and notes in which of its own ticks it did.
     private static final class SearchingVillager extends Villager {
 
         private final BehaviorControl<PathfinderMob> search;
@@ -2989,7 +2967,6 @@ public final class SlowRegionGameTestCases {
         return ChunkPos.rangeClosed(chunk, 1).toList();
     }
 
-    // It ticks only some of its entities at a time, but its players always.
     public static void playersTickEveryTickInAThrottledRegion(GameTestHelper helper,
             BiFunction<ServerLevel, String, ServerPlayer> playerFactory) {
         withOwnRegion(helper, 2304, (index, chunk, sequence) -> {
@@ -3020,7 +2997,6 @@ public final class SlowRegionGameTestCases {
         });
     }
 
-    // A falling block that only counts its ticks.
     private static final class CountingBlock extends FallingBlockEntity {
 
         private volatile int ticks;

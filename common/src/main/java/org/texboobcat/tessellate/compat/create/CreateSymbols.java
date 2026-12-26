@@ -17,10 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Symbol table for {@link CreatePatches}; see
- * {@link org.texboobcat.tessellate.compat.patch.SymbolTable}. Never loaded.
- */
+/** Never loaded; see {@link org.texboobcat.tessellate.compat.patch.SymbolTable}. */
 @SuppressWarnings({"unused", "DataFlowIssue"})
 final class CreateSymbols {
 
@@ -28,8 +25,6 @@ final class CreateSymbols {
 
     private CreateSymbols() {
     }
-
-    // Calls Create makes.
 
     static void runnableRun(Runnable change) {
         change.run();
@@ -59,8 +54,6 @@ final class CreateSymbols {
                                                     InteractionHand hand) {
         return villager.mobInteract(player, hand);
     }
-
-    // Hooks.
 
     static InteractionResult hookCure(ZombieVillager villager, Player player,
                                       InteractionHand hand) {

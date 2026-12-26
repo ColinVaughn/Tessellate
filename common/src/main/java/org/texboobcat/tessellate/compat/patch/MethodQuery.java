@@ -35,7 +35,6 @@ public final class MethodQuery {
         return new MethodQuery("*", context -> null, null, false);
     }
 
-    /** Exact name match; for names the patched mod owns. */
     public static MethodQuery named(String name) {
         return new MethodQuery(name, context -> name, null, false);
     }
@@ -58,7 +57,6 @@ public final class MethodQuery {
             context -> wanted, this.includeSynthetic);
     }
 
-    /** Includes compiler-generated methods, such as lambda bodies. */
     public MethodQuery includingSynthetic() {
         return new MethodQuery(this.label, this.name, this.args, true);
     }

@@ -23,7 +23,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Stand-ins for collections that Create shares between regions. */
 public final class SharedCollections {
 
     private static final String CREATE = "com.simibubi.create.";
@@ -58,7 +57,6 @@ public final class SharedCollections {
         return (V) shared;
     }
 
-    /** A map that several regions can use at once. */
     public static <K, V> Map<K, V> concurrentMap() {
         return new NullAsAbsent<>();
     }
@@ -68,7 +66,6 @@ public final class SharedCollections {
         return new ByLevel<>();
     }
 
-    /** As {@link #concurrentMap}, for a set. */
     public static <E> Set<E> concurrentSet() {
         return ConcurrentHashMap.newKeySet();
     }
@@ -182,7 +179,6 @@ public final class SharedCollections {
         }
     }
 
-    /** {@link #levelMap}. */
     static final class ByLevel<V> extends ConcurrentHashMap<Object, V> {
 
         private static final Object NO_LEVEL = new Object();
@@ -322,12 +318,10 @@ public final class SharedCollections {
         return new PerThreadMap<>(HashMap::new);
     }
 
-    /** As {@link #perThreadMap}, comparing keys by identity. */
     public static <K, V> Map<K, V> perThreadIdentityMap() {
         return new PerThreadMap<>(IdentityHashMap::new);
     }
 
-    /** As {@link #perThreadMap}, for a set. */
     public static <E> Set<E> perThreadSet() {
         return new PerThreadSet<>();
     }

@@ -36,7 +36,6 @@ public final class PatchLedger {
             applied ? "" : detail, applied ? java.util.List.of(detail) : java.util.List.of()));
     }
 
-    /** Records a runtime hook left out because the mod's version is outside its range. */
     public static void recordUnsupported(String id, String modId, String version, String target,
                                          String detail) {
         modVersion(modId, version);
@@ -44,7 +43,6 @@ public final class PatchLedger {
             java.util.List.of()));
     }
 
-    /** Records a runtime hook turned off with {@code -Dtessellate.patches.disable}. */
     public static void recordDisabled(String id, String modId, String version, String target) {
         modVersion(modId, version);
         record(new PatchRecord(id, modId, target, PatchRecord.Status.DISABLED, "",
@@ -121,7 +119,6 @@ public final class PatchLedger {
         return lines;
     }
 
-    // Tests only.
     static void clear() {
         RECORDS.clear();
         MOD_VERSIONS.clear();

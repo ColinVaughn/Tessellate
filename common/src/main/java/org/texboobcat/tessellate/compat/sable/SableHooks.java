@@ -95,11 +95,9 @@ public final class SableHooks {
 
     /**
      * Replaces {@code SubLevelPhysicsSystem.handleBlockChange} in {@code SableCommonEvents}.
-     * Region workers defer the change through {@link WorkerBatch}; that's safe because the physics
-     * system reads the surrounding blocks when the change runs, not when it's queued. A change
-     * made by the physics step itself, from a collision callback, waits until the step ends:
-     * applying it inside the native step can deadlock Rapier (ice breaking into water builds a
-     * new collider there). Other threads apply it immediately via {@link WorkerBatch#runAhead}.
+     * Workers can defer the change through {@link WorkerBatch} because the physics system reads the
+     * surrounding blocks when the change runs. A change made by a collision callback of the physics
+     * step waits until the step ends: applying it inside the native step can deadlock Rapier.
      */
     public static void physicsBlockChange(Object system, SectionPos sectionPos,
                                           LevelChunkSection section, int x, int y, int z,
@@ -121,11 +119,9 @@ public final class SableHooks {
 
     /**
      * Runs before {@code SubLevelPhysicsSystem.tick} takes the system's lock, and again before
-     * {@code tickPipelinePhysics} inside it. The tick loads the chunks its tickets need, and the
-     * step's collision callbacks change blocks and move entities; each can wait for a region whose
-     * worker waits for this lock to flush its batch. So until {@link #exitPhysicsStep} workers
-     * hand their batches over instead of waiting. Entering again before the step applies the
-     * changes handed over or postponed so far.
+     * {@code tickPipelinePhysics} inside it. Both can wait for a region whose worker waits for this
+     * lock to flush its batch, so until {@link #exitPhysicsStep} workers hand their batches over
+     * instead. Entering again before the step applies what was handed over or postponed so far.
      */
     public static void enterPhysicsStep(Object system) {
         // Workers hand over their batches for every lock, so the pipeline's body changes (see
@@ -179,13 +175,10 @@ public final class SableHooks {
     }
 
     /**
-     * Guards {@code RapierPhysicsPipeline.applyImpulse}. Explosions, arrows, dispensers and Create
-     * ejectors on a region worker push sub-levels straight into native Rapier, which the main
-     * thread's physics step holds while its collision callbacks may wait for that worker's region
-     * (a TNT block a sub-level lands on spawns its primed TNT there). From a worker the call joins
-     * the worker's batch on the pipeline, with its vectors copied: it reaches the engine when the
-     * batch is flushed, or after the physics tick if one is running. Elsewhere, and when the batch
-     * replays it, the call is made as written.
+     * Guards {@code RapierPhysicsPipeline.applyImpulse}. The physics step holds native Rapier while
+     * its collision callbacks may wait for a region, whose worker must not wait for Rapier then. So
+     * from a worker the call joins the batch on the pipeline, with its vectors copied, and reaches
+     * the engine when the batch is flushed, or after the physics tick if one is running.
      */
     public static boolean deferImpulse(Object pipeline, Object body, Vector3dc point,
                                        Vector3dc impulse) {
@@ -198,7 +191,6 @@ public final class SableHooks {
             handle -> handle.invoke(pipeline, body, at, by));
     }
 
-    /** As {@link #deferImpulse}, for {@code applyLinearAndAngularImpulse}. */
     public static boolean deferLinearAndAngularImpulse(Object pipeline, Object body,
                                                        Vector3dc linear, Vector3dc angular,
                                                        boolean wakeUp) {
@@ -244,7 +236,6 @@ public final class SableHooks {
         return deferred;
     }
 
-    /** As {@link #deferImpulse}, for {@code teleport}. */
     public static boolean deferTeleport(Object pipeline, Object body, Vector3dc position,
                                         Quaterniondc orientation) {
         if (!RegionWorkers.isWorkerThread()) {
@@ -256,7 +247,6 @@ public final class SableHooks {
             handle -> handle.invoke(pipeline, body, to, facing));
     }
 
-    /** As {@link #deferImpulse}, for {@code wakeUp}. */
     public static boolean deferWakeUp(Object pipeline, Object body) {
         return RegionWorkers.isWorkerThread()
             && deferBodyChange(pipeline, body, WAKE_UP,
@@ -311,16 +301,14 @@ public final class SableHooks {
     /**
      * Replaces {@code BlockState.getCollisionShape(BlockGetter, BlockPos)} in Sable's per-state
      * memo ({@code VoxelNeighborhoodState}). The memo asks at {@code BlockPos.ZERO} through the
-     * level, so a block whose shape reads its block entity, such as a shulker box, reads the
-     * world's origin: on the main thread that can load chunk (0, 0) or wait for its region while
-     * Sable's locks are held. An empty getter gives the same answer for every state, as a memo
-     * keyed by state assumes.
+     * level, so for a block whose shape reads its block entity, such as a shulker box, the main
+     * thread can load chunk (0, 0) or wait for its region while it holds Sable's locks. An empty
+     * getter avoids that.
      */
     public static VoxelShape memoCollisionShape(BlockState state, BlockGetter level, BlockPos pos) {
         return state.getCollisionShape(EmptyBlockGetter.INSTANCE, pos);
     }
 
-    /** As {@link #memoCollisionShape}, for {@code BlockState.isCollisionShapeFullBlock}. */
     public static boolean memoIsCollisionShapeFullBlock(BlockState state, BlockGetter level,
                                                         BlockPos pos) {
         return state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, pos);
@@ -422,17 +410,15 @@ public final class SableHooks {
 
     /**
      * Guards {@code RapierPhysicsPipeline.add(KinematicContraption)}. Create contraptions add
-     * themselves from their entity tick, on a region worker, while the main thread's physics step
-     * iterates the pipeline's contraptions. From a worker the call is made again on the main
-     * thread once regions are idle. Calls for one contraption keep their order, including a call
-     * the main thread makes while one from a worker is still waiting: a contraption unloaded on
-     * the main thread right after it added itself on a worker is removed after the add.
+     * themselves on a region worker while the physics step iterates the pipeline's contraptions, so
+     * a worker's call is made on the main thread once regions are idle. Calls for one contraption
+     * keep their order, or one that unloads right after it was added would be removed before the
+     * add.
      */
     public static boolean deferContraptionAdd(Object pipeline, Object contraption) {
         return deferContraptionChange(CONTRAPTION_ADD, pipeline, contraption);
     }
 
-    /** As {@link #deferContraptionAdd}, for {@code remove(KinematicContraption)}. */
     public static boolean deferContraptionRemove(Object pipeline, Object contraption) {
         return deferContraptionChange(CONTRAPTION_REMOVE, pipeline, contraption);
     }
@@ -647,11 +633,9 @@ public final class SableHooks {
         plotMethod("getChunkHolder", Object.class, ChunkPos.class);
 
     /**
-     * Runs before {@code ServerSubLevelContainer.tick}. It moves and splits sub-levels and ticks
-     * their light, all of which the workers of the regions they are in read and change (see
-     * {@link SableRegionLinks}). So the main thread first waits for those regions. They stay idle
-     * until the level starts its regions, after the entity tracker has looked at the entities on
-     * the sub-levels. Other regions keep running.
+     * Runs before {@code ServerSubLevelContainer.tick}, which changes what the workers of the
+     * regions its sub-levels are in read and change (see {@link SableRegionLinks}). The main thread
+     * waits for those regions first, and they stay idle until the level starts its regions.
      */
     public static void leaseLinkedRegions(Object container) {
         if (call(GET_LEVEL, container) instanceof ServerLevel level) {
@@ -685,11 +669,10 @@ public final class SableHooks {
 
     /**
      * Runs when {@code RapierPhysicsPipeline} adds a constraint, rope or box. Whoever holds one can
-     * call the physics engine through it from any region, past {@link #deferImpulse} and the like,
-     * so from now on the main thread waits for all regions of the level before the physics tick.
-     * One that runs already has not, so a worker first waits for its end. In the library the two
-     * could block each other for good: it takes its locks in one order in the step and in another
-     * to add a joint.
+     * call the physics engine from any region, past {@link #deferImpulse} and the like, so from now
+     * on the main thread waits for all regions of the level before the physics tick. A tick that
+     * already runs has not, so a worker first waits for its end: Rapier takes its locks in one
+     * order in the step and in another to add a joint.
      */
     public static void handleAdded(Object pipeline) {
         SCENES_WITH_HANDLES.add(pipeline);
@@ -709,7 +692,6 @@ public final class SableHooks {
         return changeObjects(system, object, ADD_OBJECT);
     }
 
-    /** As {@link #addObject}, for {@code removeObject}. */
     public static boolean removeObject(Object system, Object object) {
         return changeObjects(system, object, REMOVE_OBJECT);
     }
@@ -804,7 +786,6 @@ public final class SableHooks {
         return true;
     }
 
-    /** As {@link #linearVelocity}, for {@code getAngularVelocity}. */
     public static boolean angularVelocity(Object pipeline, Object body, Vector3d into) {
         if (!RegionWorkers.isWorkerThread()) {
             return false;
@@ -887,10 +868,9 @@ public final class SableHooks {
 
     /**
      * Replaces the tick of the heat map in {@code ServerSubLevel.tick}, which splits off the parts
-     * of a sub-level that no longer hold together, one after the other. A sub-level that has no
-     * mass left loses all its blocks, and that can come with one part, or before the first. Sable
-     * throws for the next part then, with or without parallel ticking, and the server stops.
-     * There is nothing left to split off, and the heat map has forgotten the parts already.
+     * of a sub-level that no longer hold together. A sub-level without mass loses all its blocks,
+     * and Sable throws for the next part then, which stops the server, also without parallel
+     * ticking. Nothing is left to split off at that point.
      */
     public static void splitSubLevel(Object heatMap) {
         try {
@@ -911,7 +891,6 @@ public final class SableHooks {
         return savedVelocity(HANDLE_LINEAR_VELOCITY, handle, into);
     }
 
-    /** As {@link #savedLinearVelocity}. */
     public static Vector3d savedAngularVelocity(Object handle, Vector3d into) {
         return savedVelocity(HANDLE_ANGULAR_VELOCITY, handle, into);
     }
@@ -930,9 +909,8 @@ public final class SableHooks {
 
     /**
      * Guards {@code SubLevelPhysicsSystem.updateMassDataFromBlockChange}: skips a sub-level that is
-     * gone. Sable makes the call only while the sub-level is there, but a worker's change waits in
-     * its batch, and a later one can take the last block. Rapier's body is then gone, and Sable
-     * throws when it notifies the pipeline of the new mass.
+     * gone. A worker's change waits in its batch, and a later one can take the last block and with
+     * it Rapier's body, for which Sable throws.
      */
     public static boolean skipRemoved(Object system, Object subLevel, BlockPos pos,
                                       BlockState oldState, BlockState newState, boolean notify) {
@@ -1000,7 +978,6 @@ public final class SableHooks {
         return RegionWorkers.isWorkerThread() ? SCRATCH_MATRIX.get() : shared;
     }
 
-    /** As {@link #scratchMatrix}, for the vector. */
     public static Vector3d scratchVector(Vector3d shared) {
         return RegionWorkers.isWorkerThread() ? SCRATCH_VECTOR.get() : shared;
     }
@@ -1109,7 +1086,6 @@ public final class SableHooks {
         };
     }
 
-    /** Replaces {@code Level.getChunk(int, int)} in {@code LevelAccelerator}. */
     public static LevelChunk getChunk(Level level, int chunkX, int chunkZ) {
         if (!(level instanceof ServerLevel serverLevel) || mayLoadChunks()) {
             return level.getChunk(chunkX, chunkZ);
@@ -1118,7 +1094,6 @@ public final class SableHooks {
         return chunk instanceof LevelChunk levelChunk ? levelChunk : emptyChunk(serverLevel);
     }
 
-    /** Replaces {@code ServerLevel.getBlockState(BlockPos)} in Sable's physics pipeline. */
     public static BlockState getBlockState(Level level, BlockPos pos) {
         if (!(level instanceof ServerLevel serverLevel) || mayLoadChunks()) {
             return level.getBlockState(pos);
@@ -1132,11 +1107,10 @@ public final class SableHooks {
 
     /**
      * Whether a read hook may load a missing chunk. Each runs under a Sable lock that region
-     * workers take too (the accelerator's, or the physics system's). A worker cannot load at all:
-     * a load needs the main thread, which is waiting for the worker. Nor may the main thread while
-     * a region task is in flight: loading can demote a chunk of that region and wait for it to
-     * finish, while its worker waits for the lock to flush its batch. Only the main thread submits
-     * region tasks, so none can start during its load.
+     * workers take too. A worker cannot load: that needs the main thread, which may be waiting for
+     * the worker. Nor may the main thread while a region runs: loading can wait for that region,
+     * while its worker waits for the lock. Only the main thread starts regions, so none can start
+     * during its load.
      */
     static boolean mayLoadChunks() {
         return !RegionWorkers.isWorkerThread() && !RegionWorkers.anyTaskInFlight();

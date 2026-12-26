@@ -15,12 +15,7 @@ import org.joml.Vector3dc;
 import java.util.List;
 import java.util.function.Predicate;
 
-/**
- * Symbol table for {@link SablePatches}; see
- * {@link org.texboobcat.tessellate.compat.patch.SymbolTable}. Never loaded: it is read as a class
- * file after Loom has remapped its references. Each method name is a symbol for the single call
- * in its body.
- */
+/** Never loaded; see {@link org.texboobcat.tessellate.compat.patch.SymbolTable}. */
 @SuppressWarnings({"unused", "DataFlowIssue"})
 final class SableSymbols {
 
@@ -28,8 +23,6 @@ final class SableSymbols {
 
     private SableSymbols() {
     }
-
-    // Calls Sable makes that can load a chunk.
 
     static Object levelGetChunk(Level level) {
         return level.getChunk(0, 0);

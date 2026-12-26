@@ -39,8 +39,8 @@ class PeriodicTurnsTest {
         }
     }
 
-    // The throttle ticks a block entity every divisor-th tick and every divisor divides 80, so
-    // three in four beacons of a region at a quarter rate never saw a turn.
+    // A region at a quarter rate ticks a block entity every 4th tick, and 4 divides a beacon's
+    // period of 80, so three in four beacons would never see a turn.
     @Test
     void everyBeaconOfAThrottledRegionTakesEveryTurn() {
         for (int divisor = 1; divisor <= 16; divisor *= 2) {

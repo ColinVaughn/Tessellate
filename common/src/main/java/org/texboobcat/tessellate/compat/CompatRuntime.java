@@ -10,8 +10,7 @@ import org.texboobcat.tessellate.compat.patch.PatchRegistry;
 import org.texboobcat.tessellate.compat.patch.RuntimeHooks;
 
 /**
- * Starts the runtime half of Tessellate's built-in mod compatibility (the bytecode half runs
- * through {@code CompatPatchPlugin} as classes load) and reports what was patched.
+ * Runtime half of the built-in mod compatibility; {@code CompatPatchPlugin} is the bytecode half.
  */
 public final class CompatRuntime {
 
@@ -20,7 +19,6 @@ public final class CompatRuntime {
     private CompatRuntime() {
     }
 
-    /** Installs the runtime hooks of every compat module whose mod is installed. */
     public static void init() {
         WorkerBatch.install();
         for (CompatModule module : PatchRegistry.modules()) {

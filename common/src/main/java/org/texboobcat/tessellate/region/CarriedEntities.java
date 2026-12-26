@@ -29,12 +29,10 @@ public final class CarriedEntities {
         void adjust(Entity entity, int last, int now, boolean teleported);
     }
 
-    /** Implemented by every entity. */
     public interface Ticked {
         Progress tessellate$progress();
     }
 
-    /** The last tick of an entity. */
     public static final class Progress {
 
         // The link tick that it was in. 0 if none.
@@ -68,7 +66,6 @@ public final class CarriedEntities {
             this.adjustFrom = 0;
         }
 
-        /** The entity reached the end of {@code LivingEntity.travel}. */
         public void travelled() {
             this.movedAlong = true;
         }
@@ -188,7 +185,6 @@ public final class CarriedEntities {
         }
     }
 
-    /** The entity is about to be put somewhere else in its level. */
     public static void teleported(Entity entity) {
         Progress progress = ((Ticked) entity).tessellate$progress();
         if (carrier != null && progress.tick != 0 && entity.level() instanceof ServerLevel level) {

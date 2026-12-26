@@ -58,7 +58,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiFunction;
 
-// Checks the vanilla systems moved into the regional chunk task.
 public final class RegionalChunkGameTestCases {
 
     private RegionalChunkGameTestCases() {
@@ -659,7 +658,6 @@ public final class RegionalChunkGameTestCases {
         });
     }
 
-    // See InlineTeleports.
     public static void randomTeleportValidatesOnWorkers(GameTestHelper helper) {
         whenRegionOwns(helper, helper.absolutePos(BlockPos.ZERO),
             () -> randomTeleportValidatesOnWorkersBody(helper));
@@ -741,7 +739,6 @@ public final class RegionalChunkGameTestCases {
         helper.succeed();
     }
 
-    // See CommandBlockMixin.
     public static void commandBlockTicksRunOnTheMainThread(GameTestHelper helper) {
         whenRegionOwns(helper, helper.absolutePos(new BlockPos(1, 1, 1)),
             () -> commandBlockTicksRunOnTheMainThreadBody(helper));
@@ -831,8 +828,6 @@ public final class RegionalChunkGameTestCases {
         helper.succeed();
     }
 
-    // Main-thread entity work waits for a running region that can reach the same sections, and for
-    // no other.
     public static void entityWorkWaitsForRegionsInReach(GameTestHelper helper) {
         BlockPos pos = helper.absolutePos(BlockPos.ZERO);
         whenRegionOwns(helper, pos, () -> entityWorkWaitsForRegionsInReachBody(helper, pos));
@@ -1083,7 +1078,6 @@ public final class RegionalChunkGameTestCases {
         return RegionSectionPos.pack(RegionSectionPos.x(cell) + cells, RegionSectionPos.z(cell));
     }
 
-    // Whether the action waits for a region that is running when it starts.
     private static boolean waitsFor(RegionTickState state, Runnable action) {
         holdFor200Millis(state);
         action.run();
@@ -1356,7 +1350,6 @@ public final class RegionalChunkGameTestCases {
         }
     }
 
-    // Why a test area is not entity-ticking: its ticket, holder status and neighbourhood.
     private static String entityTickingState(ServerLevel level, BlockPos pos) {
         long chunk = net.minecraft.world.level.ChunkPos.asLong(pos);
         var manager = ((org.texboobcat.tessellate.mixin.accessor.ServerLevelEntityManagerAccessor)

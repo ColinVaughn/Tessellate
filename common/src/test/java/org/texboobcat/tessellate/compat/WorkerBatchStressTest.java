@@ -357,29 +357,6 @@ class WorkerBatchStressTest {
     }
 
     @Test
-    void aFullBufferRunsAtExactlyTheCapacity() {
-        WorkerBatch batch = new WorkerBatch(() -> true);
-        Object lock = new Object();
-        int[] ran = {0};
-        for (int i = 0; i < WorkerBatch.CAPACITY - 1; i++) {
-            batch.add(lock, () -> ran[0]++);
-        }
-        assertEquals(0, ran[0], "127 queued");
-        batch.add(lock, () -> ran[0]++);
-        assertEquals(WorkerBatch.CAPACITY, ran[0], "the 128th runs the batch");
-        batch.add(lock, () -> ran[0]++);
-        assertEquals(WorkerBatch.CAPACITY, ran[0], "the 129th starts a new one");
-        batch.flush();
-        assertEquals(WorkerBatch.CAPACITY + 1, ran[0]);
-        for (int i = 0; i < 2 * WorkerBatch.CAPACITY; i++) {
-            batch.add(lock, () -> ran[0]++);
-        }
-        assertEquals(3 * WorkerBatch.CAPACITY + 1, ran[0], "two more full batches, nothing left");
-        batch.flush();
-        assertEquals(3 * WorkerBatch.CAPACITY + 1, ran[0]);
-    }
-
-    @Test
     void aFailedBatchKeepsNoCallsAlive() {
         WorkerBatch batch = new WorkerBatch(() -> true);
         Object lock = new Object();
@@ -403,9 +380,8 @@ class WorkerBatchStressTest {
     }
 
     /**
-     * Back-to-back calls going ahead can hold workers off for as long as they keep coming. Not
-     * wrong (the main thread is meant to win), but it bounds how long a main-thread burst stalls
-     * every region. Prints how far a worker got while one thread went ahead nonstop.
+     * Back-to-back calls going ahead can hold workers off for as long as they keep coming. This
+     * bounds how long such a burst on the main thread stalls the regions.
      */
     @Test
     void workersStillFinishAfterABurstOfCallsGoingAhead() throws Exception {

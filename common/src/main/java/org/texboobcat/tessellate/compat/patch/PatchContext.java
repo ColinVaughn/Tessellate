@@ -43,7 +43,6 @@ public final class PatchContext {
         return this.staticMonitor == isStatic;
     }
 
-    /** The runtime reference behind a symbol. */
     public MemberRef resolve(Sym symbol) {
         return this.resolved.computeIfAbsent(symbol, Sym::resolve);
     }
@@ -61,12 +60,10 @@ public final class PatchContext {
         return this.claimed.add(insn);
     }
 
-    /** Fails the patch; nothing it staged will run. */
     public void fail(String reason) {
         this.failures.add(reason);
     }
 
-    /** Records what an operation changed, for logs and {@code /tessellate compat}. */
     public void note(String change) {
         this.notes.add(change);
     }

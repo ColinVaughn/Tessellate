@@ -47,18 +47,13 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
-// Routes the block-entity phase of the level tick through regions.
+// Ticks block entities region by region. The parallel path snapshots vanilla's lists on the main
+// thread, ticks each region's share on its worker, and removes the finished tickers once every
+// claimed region is done.
 //
-// The serial fallback redirects only vanilla's iterator. The parallel path snapshots the same
-// vanilla lists on the main thread, ticks each region's slice on its owning worker, then compacts
-// removed tickers after every claimed region has handed its result back.
-//
-// The serial redirect remains disjoint from Lithium's shouldTickBlocksAt redirects.
-// The parallel path performs the same loaded-chunk check directly and tolerates the null position
-// used by Lithium's sleeping ticker delegate.
-//
-// Client levels are left alone: RegionTracker only holds server levels, so the
-// redirect falls through to vanilla there.
+// The serial redirect replaces only vanilla's iterator, to stay clear of Lithium's
+// shouldTickBlocksAt redirects. The parallel path makes that loaded-chunk check itself and accepts
+// the null position of Lithium's sleeping tickers.
 @Mixin(Level.class)
 public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess,
     ThreadLocalRandomSource.BlockRandomAccess {
@@ -99,12 +94,8 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
     @Shadow
     protected abstract void tickBlockEntities();
 
-    // Replaces Level.random with a per-thread generator.
-    //
-    // Vanilla's is a LegacyRandomSource: a bare mutable seed with no synchronisation.
-    // Region workers draw from it constantly, so it has to be split before any of them run
-    // concurrently. Done by swapping the field rather than by redirecting call sites, because the
-    // field is public and read directly from hundreds of places across vanilla and every mod.
+    // Level.random is a LegacyRandomSource, which is not thread-safe, and region workers draw from
+    // it constantly. The field is swapped because vanilla and mods read it directly.
     @Inject(method = "<init>", at = @At("RETURN"))
     private void tessellate$installThreadLocalRandom(CallbackInfo ci) {
         // Client levels have no region workers.
@@ -406,14 +397,9 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         this.tickingBlockEntities = false;
     }
 
-    // Gives each thread its own neighbor-update walker.
-    //
-    // Vanilla's is one per level and holds a pending-update stack, which an entity tick reaches
-    // whenever a mob steps on a pressure plate. Two workers walking the same stack dereference an
-    // entry the other already popped.
-    //
-    // Left alone if another mod has replaced the updater with something that is not vanilla's,
-    // since guessing at a third party's threading model is worse than not touching it.
+    // Vanilla has one updater per level with a stack of pending updates. Two workers on the same
+    // stack dereference an entry that the other has already popped. An updater that another mod put
+    // in is left alone.
     private void tessellate$installThreadLocalNeighborUpdater() {
         // Client levels are never ticked by workers, and the per-thread copies would pin a
         // ClientLevel to the render thread after it is unloaded.

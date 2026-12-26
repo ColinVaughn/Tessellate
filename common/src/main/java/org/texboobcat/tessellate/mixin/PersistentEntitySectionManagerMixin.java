@@ -31,11 +31,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
 
-// Swaps the level's entity section storage for the per-cell sharded one.
-//
-// Done at construction rather than lazily, because the storage is handed to a
-// LevelEntityGetterAdapter that is final and captured across the level. Replacing
-// it later would leave stale references reading the old container.
+// Swaps the entity section storage for the sharded one. At construction, because a final
+// LevelEntityGetterAdapter captures the storage, and would keep reading the old one.
 @Mixin(PersistentEntitySectionManager.class)
 public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess> {
 
@@ -74,10 +71,8 @@ public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess
             return;
         }
 
-        // The same visibility map instance is reused, so the default return value vanilla
-        // configures on it in this very constructor still applies to sections created by shards.
-        // Point reads and writes happen on different region/main threads. The synchronized
-        // fastutil view is enough: this map is never iterated on the hot entity-query path.
+        // Wraps the same map, so the default return value that this constructor sets on it still
+        // applies. A synchronized map is enough: nothing iterates it on the hot entity-query path.
         this.chunkVisibility = it.unimi.dsi.fastutil.longs.Long2ObjectMaps.synchronize(
             this.chunkVisibility);
         RegionShardedEntityStorage<T> sharded =

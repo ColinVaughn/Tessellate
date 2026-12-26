@@ -12,12 +12,12 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Splits the block half of an explosion on a region worker by owner: the blocks of this worker's
- * region (and of chunks no region owns, as vanilla writes those at the ticking edge) break on the
- * worker as usual; the blocks another region owns break on the main thread after the regions
- * finish. Explosions near a region's edge rarely reach another region, but mods can widen them:
- * Sable adds the blocks of any sub-level the blast touches, and those sit in plot chunks with a
- * region of their own.
+ * Splits the blocks of an explosion on a region worker by owner. Those of this region, and of
+ * chunks no region owns, break on the worker; those of another region break on the main thread
+ * after the regions finish.
+ *
+ * Mods can widen an explosion: Sable adds the blocks of any sub-level it touches, whose plot chunks
+ * have a region of their own.
  */
 public final class CrossRegionExplosions {
 

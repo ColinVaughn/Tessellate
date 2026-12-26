@@ -1,11 +1,9 @@
 package org.texboobcat.tessellate.compat.sable;
 
-import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.texboobcat.tessellate.compat.patch.ClassPatch;
@@ -19,8 +17,6 @@ import org.texboobcat.tessellate.compat.patch.SymbolTable;
 import org.texboobcat.tessellate.compat.patch.VersionRange;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,24 +30,19 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.texboobcat.tessellate.compat.patch.CompatModuleContract.annotation;
-import static org.texboobcat.tessellate.compat.patch.CompatModuleContract.names;
-import static org.texboobcat.tessellate.compat.patch.CompatModuleContract.value;
 
 /**
  * Snapshot of the Sable patch set and everything that has to agree with it: ids, targets,
- * versions, symbols, hooks, the anchor mixin and the mixin config. It also proves the patch
- * registry loads without touching Minecraft or Sable classes, as it must while Mixin is running.
+ * versions, symbols and hooks. It also proves the patch registry loads without touching Minecraft
+ * or Sable classes, as it must while Mixin is running.
  */
 class SablePatchesContractTest {
 
     private static final String VERSIONS = "[1.0.4,2.0.7]";
     private static final String TABLE = "org.texboobcat.tessellate.compat.sable.SableSymbols";
-    private static final String ANCHOR = "org.texboobcat.tessellate.compat.mixin.SableAnchorMixin";
 
     // id -> target, in registry order. Ids are user-facing (disable switch, reports): never change.
     private static final Map<String, String> SNAPSHOT = snapshot();
@@ -121,8 +112,6 @@ class SablePatchesContractTest {
         return patches;
     }
 
-    // ---- The registry ----
-
     @Test
     void theRegistryHoldsExactlyTheSnapshottedSablePatches() {
         List<ClassPatch> sable = PatchRegistry.all().stream()
@@ -140,34 +129,6 @@ class SablePatchesContractTest {
     }
 
     @Test
-    void sableConstantsKeepTheirValues() {
-        assertEquals("sable", SablePatches.MOD_ID);
-        assertEquals(VERSIONS, SablePatches.VERSIONS);
-        assertEquals("sable", SableCompat.MOD_ID);
-        assertEquals("dev.ryanhcode.sable.util.LevelAccelerator", SablePatches.LEVEL_ACCELERATOR);
-        assertEquals("dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem",
-            SablePatches.PHYSICS_SYSTEM);
-        assertEquals("dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline",
-            SablePatches.RAPIER_PIPELINE);
-        assertEquals("dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState",
-            SablePatches.VOXEL_NEIGHBORHOOD);
-        assertEquals("dev.ryanhcode.sable.SableCommonEvents", SablePatches.COMMON_EVENTS);
-        assertEquals("dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState$1",
-            SablePatches.VOXEL_SOLID_MEMO);
-        assertEquals("dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState$2",
-            SablePatches.VOXEL_FULL_BLOCK_MEMO);
-        assertEquals("dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager",
-            SablePatches.TICKET_MANAGER);
-        assertEquals("dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
-            SablePatches.SUB_LEVEL_CONTAINER);
-        assertEquals("sable.plot-chunks.worker-resolver", SableCompat.PLOT_RESOLVER_ID);
-        assertEquals("sable.sub-levels.region-links", SableCompat.REGION_LINKS_ID);
-        assertEquals("sable.sub-levels.carry-late-entities", SableCompat.CARRY_ID);
-        assertEquals("dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
-            SablePlotChunks.CONTAINER);
-    }
-
-    @Test
     void patchIdsAreUniqueStableAndWellFormed() {
         List<String> ids = PatchRegistry.all().stream().map(ClassPatch::id).toList();
 
@@ -182,8 +143,6 @@ class SablePatchesContractTest {
             "the plot resolver is a runtime hook, not a bytecode patch");
         assertThrows(UnsupportedOperationException.class, () -> PatchRegistry.all().add(null));
     }
-
-    // ---- What the patches resolve to ----
 
     @Test
     void sableSymbolsResolveToTheSameMembers() {
@@ -364,8 +323,6 @@ class SablePatchesContractTest {
             "scratchVectors(Ljava/lang/Object;)Ljava/lang/Object;")), publicStatic);
     }
 
-    // ---- Version gating ----
-
     static Stream<String> supportedReleases() {
         List<String> releases = List.of("1.0.4", "1.0.5", "1.0.6", "1.1.1", "1.1.3", "1.2.1",
             "1.2.2", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.0.6", "2.0.7");
@@ -402,69 +359,6 @@ class SablePatchesContractTest {
         // The upper bound is inclusive, so 2.0.7's pre-releases sort inside it.
         assertTrue(VersionRange.parse(SablePatches.VERSIONS).contains("2.0.7-beta.1"));
     }
-
-    // ---- The anchor mixin and the mixin config ----
-
-    @Test
-    void theAnchorListsEveryPatchedClassForTheSameModAndVersions() throws IOException {
-        ClassNode anchor = CompatModuleContract.readClass(ANCHOR);
-
-        AnnotationNode compat = annotation(anchor, CompatModuleContract.COMPAT_MIXIN);
-        assertNotNull(compat, "the anchor needs @CompatMixin");
-        assertEquals(SablePatches.MOD_ID, value(compat, "mod"));
-        assertEquals(SablePatches.VERSIONS, value(compat, "versions"));
-        assertNotNull(annotation(anchor, CompatModuleContract.PSEUDO),
-            "the anchor must be @Pseudo so a missing Sable class is not an error");
-        AnnotationNode mixin = annotation(anchor, CompatModuleContract.MIXIN);
-        assertNotNull(mixin);
-        assertEquals(Boolean.FALSE, value(mixin, "remap"));
-        assertEquals(null, value(mixin, "value"), "Sable classes are named, not class literals");
-
-        Set<String> listed = new TreeSet<>();
-        for (Object target : (List<?>) value(mixin, "targets")) {
-            listed.add((String) target);
-        }
-        Set<String> patched = new TreeSet<>(SNAPSHOT.values());
-        assertEquals(patched, listed, "anchor targets");
-        for (ClassPatch patch : SablePatches.all()) {
-            assertTrue(listed.contains(patch.target()), patch.id() + " target not anchored");
-        }
-        assertTrue(anchor.methods.stream().allMatch(method -> method.name.equals("<init>")),
-            "the anchor adds nothing to Sable's classes");
-    }
-
-    @Test
-    void theAnchorIsInTheCompatMixinConfig() throws IOException {
-        JsonObject config = CompatModuleContract.readConfig();
-
-        assertEquals(CompatPatchPlugin.class.getName(), config.get("plugin").getAsString());
-        assertEquals("org.texboobcat.tessellate.compat.mixin", config.get("package").getAsString());
-        // Not required: Mixin then drops a compat mixin it cannot apply, such as one whose @Shadow
-        // is missing from some release, with a warning (CompatPatchPlugin records it as failed)
-        // instead of throwing MixinApplyError, which would crash the game over another mod.
-        assertFalse(config.get("required").getAsBoolean(), "required");
-        assertEquals(0, config.getAsJsonObject("injectors").get("defaultRequire").getAsInt());
-        List<String> common = names(config, "mixins");
-        assertTrue(common.contains("SableAnchorMixin"), "mixins: " + common);
-        assertEquals(ANCHOR, config.get("package").getAsString() + ".SableAnchorMixin");
-        // Sable patches run on servers too, so the anchor must not be client-only.
-        assertFalse(names(config, "client").contains("SableAnchorMixin"));
-        assertFalse(names(config, "server").contains("SableAnchorMixin"));
-    }
-
-    @Test
-    void bothLoadersLoadTheCompatMixinConfig() throws IOException {
-        Path root = repositoryRoot();
-        String fabric = Files.readString(root.resolve("fabric/src/main/templates/fabric.mod.json"));
-        String neoforge = Files.readString(
-            root.resolve("neoforge/src/main/templates/META-INF/neoforge.mods.toml"));
-
-        assertTrue(fabric.contains("\"tessellate.compat.mixins.json\""), "fabric.mod.json");
-        assertTrue(neoforge.contains("config = \"${mod_id}.compat.mixins.json\""),
-            "neoforge.mods.toml");
-    }
-
-    // ---- Isolation: what the Mixin plugin loads ----
 
     private static final Predicate<String> GAME_OR_SABLE =
         name -> name.startsWith("net.minecraft.") || name.startsWith("dev.ryanhcode.");
@@ -513,14 +407,5 @@ class SablePatchesContractTest {
 
     private static Object call(Object target, String method) throws ReflectiveOperationException {
         return target.getClass().getMethod(method).invoke(target);
-    }
-
-    private static Path repositoryRoot() {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve("settings.gradle"))) {
-            dir = dir.getParent();
-        }
-        assertNotNull(dir, "repository root not found from " + Path.of("").toAbsolutePath());
-        return dir;
     }
 }

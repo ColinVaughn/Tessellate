@@ -38,9 +38,7 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger("tessellate/patches");
     private static final String COMPAT_MIXIN = Type.getDescriptor(CompatMixin.class);
 
-    // Keyed by target binary name.
     private final Map<String, List<ClassPatch>> pending = new ConcurrentHashMap<>();
-    // Keyed by mixin binary name.
     private final Map<String, Boolean> mixinDecisions = new ConcurrentHashMap<>();
     private final Map<String, Optional<Marker>> markers = new ConcurrentHashMap<>();
     private final Map<String, InjectorCheck.Progress> injections = new ConcurrentHashMap<>();
@@ -54,7 +52,6 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
         this(CompatPatchPlugin::readMixin);
     }
 
-    // Tests read mixin classes without a Mixin service.
     CompatPatchPlugin(Function<String, ClassNode> mixinReader) {
         this.mixinReader = mixinReader;
     }
@@ -322,7 +319,6 @@ public final class CompatPatchPlugin implements IMixinConfigPlugin {
                     annotationValue(annotation, "versionPrefix", "")));
         }
 
-        /** Whether the installed version is in range, once {@link #versionPrefix} is removed. */
         boolean covers(String version) {
             if (this.versionPrefix.isEmpty()) {
                 return VersionRange.parse(this.versions).contains(version);

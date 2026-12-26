@@ -9,10 +9,12 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // How long the main thread waits on a region that overruns its tick. Each test pins every async
@@ -67,7 +69,7 @@ class MainThreadStallTest {
         batch.add(() -> first.set(true));
         batch.add(() -> second.set(true));
         long start = System.nanoTime();
-        // On a shared FIFO pool this queued behind the overrunning regions until they finished.
+        // On a shared FIFO pool this would queue behind the overrunning regions.
         CompletableFuture.runAsync(() -> RegionWorkers.runAllAndWait(batch))
             .get(2, TimeUnit.SECONDS);
         long waited = millisSince(start);
@@ -130,6 +132,28 @@ class MainThreadStallTest {
     }
 
     @Test
+    void aGlobalDeferralWaitsForTheRegionThatQueuedIt() throws Exception {
+        Config.reset();
+        RegionWorkers.start();
+        AtomicBoolean ran = new AtomicBoolean();
+        CountDownLatch queued = new CountDownLatch(1);
+        RegionWorkers.submit(() -> {
+            DeferredMainThreadWork.deferGlobal(MainThreadBoundaries.Boundary.MOD_COMPATIBILITY,
+                () -> ran.set(true));
+            queued.countDown();
+            awaitRelease();
+        }, failure -> { });
+        assertTrue(queued.await(1, TimeUnit.SECONDS));
+
+        CompletableFuture<Void> drain = CompletableFuture.runAsync(DeferredMainThreadWork::drain);
+        assertThrows(TimeoutException.class, () -> drain.get(50, TimeUnit.MILLISECONDS));
+        assertFalse(ran.get());
+        this.release.countDown();
+        drain.get(1, TimeUnit.SECONDS);
+        assertTrue(ran.get());
+    }
+
+    @Test
     void aBlockUpdateThatWaitsDoesNotHoldBackNewEntities() {
         AtomicBoolean mayUpdate = new AtomicBoolean();
         List<String> ran = new ArrayList<>();
@@ -156,8 +180,11 @@ class MainThreadStallTest {
         // not worth waiting for here, so only the session handover is checked.
         RegionWorkers.stop(0);
         RegionWorkers.start();
+        AtomicBoolean ran = new AtomicBoolean();
+        RegionWorkers.submit(() -> ran.set(true), failure -> { });
 
         CompletableFuture.runAsync(RegionWorkers::awaitIdle).get(1, TimeUnit.SECONDS);
+        assertTrue(ran.get(), "the next session's task did not run");
         assertFalse(RegionWorkers.anyTaskInFlight(),
             "the previous session's stuck task is still counted");
     }

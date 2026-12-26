@@ -6,9 +6,9 @@ import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionTracker;
 
-// Developer-mode check for the race Tessellate cannot repair: a region worker writing a block in a
-// chunk another region owns while that region may be ticking it. Chunks no region owns are left
-// alone; mobs and explosions at the edge of the ticking area write there in vanilla too.
+// Finds a region worker writing a block in a chunk of another region that may be ticking. Chunks no
+// region owns are left alone; mobs and explosions at the edge of the ticking area write there in
+// vanilla too.
 public final class CrossRegionWrites {
 
     private CrossRegionWrites() {

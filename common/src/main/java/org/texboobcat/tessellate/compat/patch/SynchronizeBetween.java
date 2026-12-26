@@ -16,10 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@link PatchOp#synchronizeBetween}: makes each selected instance method a wrapper that calls
- * {@code before(this)}, then the original body as a private {@code synchronized} method, then
- * {@code after(this)}, even if the body throws. The hooks run outside the monitor, which a
- * synchronized method cannot do: its monitor is taken before its first instruction.
+ * The hooks run outside the monitor, which a synchronized method cannot do: it takes its monitor
+ * before its first instruction. So the body moves to a synchronized method of its own.
  */
 final class SynchronizeBetween implements PatchOp {
 
@@ -67,7 +65,6 @@ final class SynchronizeBetween implements PatchOp {
         }
     }
 
-    // Why the hooks or the class rule this patch out, or null.
     private static String problemWithTarget(ClassNode node, MemberRef enter, MemberRef exit) {
         for (MemberRef hook : List.of(enter, exit)) {
             if (hook.opcode() != Opcodes.INVOKESTATIC || !hook.desc().equals(HOOK_DESC)) {

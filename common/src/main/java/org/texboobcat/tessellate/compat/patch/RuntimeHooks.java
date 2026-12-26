@@ -10,7 +10,6 @@ public final class RuntimeHooks {
     private RuntimeHooks() {
     }
 
-    /** Installs every hook of a module whose mod is installed at {@code version}. */
     public static void install(CompatModule module, String version) {
         for (RuntimeHook hook : module.runtimeHooks()) {
             install(module, hook, version);

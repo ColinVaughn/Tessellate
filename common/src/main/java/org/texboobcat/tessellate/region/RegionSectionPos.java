@@ -1,11 +1,7 @@
 package org.texboobcat.tessellate.region;
 
-// Packed 2D section coordinates.
-//
-// A section is a 2^shift x 2^shift block of chunks. Section membership is the
-// unit of region ownership; chunks are never assigned to regions individually.
-//
-// Contains no Minecraft types so that the regionizer is unit-testable with no game context.
+// Packed 2D coordinates of a section, a square of 2^shift x 2^shift chunks and the unit of region
+// ownership. Free of Minecraft types for unit tests.
 public final class RegionSectionPos {
 
     private RegionSectionPos() {
@@ -23,14 +19,12 @@ public final class RegionSectionPos {
         return (int) packed;
     }
 
-    // Section containing the given chunk. Uses an arithmetic shift, not division: chunk -1 with
-    // shift 2 must land in section -1, whereas -1 / 4 would wrongly give section 0.
+    // Shifts rather than divides: chunk -1 with shift 2 is in section -1, but -1 / 4 is 0.
     public static long fromChunk(int chunkX, int chunkZ, int shift) {
         return pack(chunkX >> shift, chunkZ >> shift);
     }
 
-    // Section containing the chunk encoded by net.minecraft.world.level.ChunkPos#asLong,
-    // which stores x in the low 32 bits and z in the high 32 bits.
+    // Takes the encoding of ChunkPos#asLong: x in the low 32 bits, z in the high 32 bits.
     public static long fromChunkLong(long chunkPos, int shift) {
         return fromChunk((int) chunkPos, (int) (chunkPos >> 32), shift);
     }

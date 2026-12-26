@@ -9,7 +9,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
-// Stable, bounded accounting for work intentionally committed on the main thread.
 public final class MainThreadBoundaries {
 
     public enum Boundary {

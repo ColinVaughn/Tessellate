@@ -49,7 +49,6 @@ public record MemberRef(int opcode, String owner, String name, String desc, bool
             && handle.getName().equals(this.name) && handle.getDesc().equals(this.desc);
     }
 
-    /** True when the instruction calls a method with this name and descriptor on any owner. */
     public boolean matchesIgnoringOwner(AbstractInsnNode insn) {
         return insn instanceof MethodInsnNode method && method.name.equals(this.name)
             && method.desc.equals(this.desc);

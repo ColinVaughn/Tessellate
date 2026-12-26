@@ -7,7 +7,6 @@ import net.minecraft.world.level.entity.Visibility;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-// Reaches the section storage the manager was built with. See the level accessor for why.
 @Mixin(PersistentEntitySectionManager.class)
 public interface PersistentEntitySectionManagerAccessor {
 

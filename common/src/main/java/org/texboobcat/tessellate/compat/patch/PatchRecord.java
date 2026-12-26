@@ -3,7 +3,6 @@ package org.texboobcat.tessellate.compat.patch;
 import java.util.List;
 import java.util.Locale;
 
-/** What happened to one compatibility patch in this session. */
 public record PatchRecord(String id, String modId, String target, Status status, String detail,
                           List<String> changes) {
 
@@ -13,9 +12,7 @@ public record PatchRecord(String id, String modId, String target, Status status,
         APPLIED,
         /** The target did not look as expected; it was left unchanged. */
         FAILED,
-        /** The installed version is outside the range the patch was written for. */
         UNSUPPORTED_VERSION,
-        /** Turned off with {@code -Dtessellate.patches.disable}. */
         DISABLED;
 
         public String label() {
@@ -43,7 +40,6 @@ public record PatchRecord(String id, String modId, String target, Status status,
             List.of());
     }
 
-    /** True when the patch should have changed the class but did not. */
     public boolean isProblem() {
         return this.status == Status.FAILED;
     }

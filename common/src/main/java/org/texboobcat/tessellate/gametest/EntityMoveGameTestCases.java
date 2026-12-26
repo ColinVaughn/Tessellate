@@ -81,7 +81,6 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/** Entities that leave the loaded chunks, or were moved far away, while their region ticks. */
 public final class EntityMoveGameTestCases {
 
     private EntityMoveGameTestCases() {

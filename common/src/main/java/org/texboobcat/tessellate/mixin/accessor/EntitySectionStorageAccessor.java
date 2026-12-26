@@ -7,12 +7,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-// Exposes EntitySectionStorage.sections for reading and replacement.
-//
-// The sharded storage needs both directions. It reads each shard's map to chain a lazy view over
-// all of them, and it replaces its own inherited map with that view, because third-party code
-// reads the field directly rather than calling a method. Lithium's spawning optimization shadows
-// it to count mobs against the spawn cap.
+// The sharded storage reads each shard's map, and replaces its own inherited map with a view over
+// all of them, because mods read the field directly: Lithium counts mobs for the spawn cap in it.
 @Mixin(EntitySectionStorage.class)
 public interface EntitySectionStorageAccessor {
 

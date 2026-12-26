@@ -96,7 +96,6 @@ public final class CreateHooks {
         }
     }
 
-    /** Guards {@code LogisticsManager.performPackageRequests}, whose keys are packagers. */
     public static boolean sendRequests(Object requests) {
         Collection<?> packagers = ((Multimap<?, ?>) requests).keySet();
         if (!RegionWorkers.isWorkerThread()) {
@@ -219,7 +218,6 @@ public final class CreateHooks {
         return new Object[] {null};
     }
 
-    /** Guards {@code TrackBlock.connectToPortal}. */
     public static boolean connectToPortal(Object block, ServerLevel level, BlockPos pos,
                                           BlockState state) {
         if (!RegionWorkers.isWorkerThread()) {
@@ -260,7 +258,6 @@ public final class CreateHooks {
         return null;
     }
 
-    /** Guards {@code TrackTargetingBehaviour.destroy}. */
     public static boolean removeEdgePoint(Object targeting) {
         if (!RegionWorkers.isWorkerThread()) {
             return false;
@@ -270,7 +267,6 @@ public final class CreateHooks {
         return true;
     }
 
-    /** Guards {@code StationBlockEntity.applyAutoSchedule}. */
     public static boolean applyAutoSchedule(Object object) {
         BlockEntity station = (BlockEntity) object;
         if (!RegionWorkers.isWorkerThread()
@@ -286,7 +282,6 @@ public final class CreateHooks {
         return true;
     }
 
-    /** At the start of {@code Train.earlyTick}. */
     public static boolean leaseCarriages(Object train, Level level) {
         if (level instanceof ServerLevel && !RegionWorkers.isWorkerThread()) {
             Consumer<Entity> lease = CreateHooks::leaseOnMainThread;
@@ -297,7 +292,6 @@ public final class CreateHooks {
         return false;
     }
 
-    /** At the start of {@code CouplingPhysics.tickCoupling}, for a pair of cart controllers. */
     public static boolean leaseCarts(Level level, Object carts) {
         if (level instanceof ServerLevel && !RegionWorkers.isWorkerThread()) {
             for (String side : List.of("getFirst", "getSecond")) {
@@ -310,7 +304,6 @@ public final class CreateHooks {
         return false;
     }
 
-    /** At the start of {@code ContraptionCollider.collideEntities}. */
     public static boolean leaseContraption(Object contraption) {
         if (!RegionWorkers.isWorkerThread()) {
             leaseOnMainThread((Entity) contraption);
@@ -331,7 +324,7 @@ public final class CreateHooks {
         }
     }
 
-    /** What a cache keeps for a key that two regions can fill at once: what came first. */
+    /** The first value wins when two regions fill a key at once. */
     public static Object cacheFirst(ConcurrentHashMap<Object, Object> cache, Object key,
                                     Object value) {
         Object first = cache.putIfAbsent(key, value);
@@ -354,7 +347,6 @@ public final class CreateHooks {
         return amount != null ? amount : 0.0F;
     }
 
-    /** The network with this id, made if there is none. */
     public static Object networkFor(Map<Object, Object> networks, Object id) {
         Object network = networks.get(id);
         if (network != null) {
@@ -386,7 +378,6 @@ public final class CreateHooks {
         return network;
     }
 
-    /** Guards {@code KineticNetwork.add}. */
     public static boolean join(Object network, Object kineticBlock) {
         if (JOINING.get() == kineticBlock) {
             JOINING.remove();
@@ -401,7 +392,6 @@ public final class CreateHooks {
         return true;
     }
 
-    /** Guards {@code KineticNetwork.addSilently}. */
     public static boolean joinSilently(Object network, Object kineticBlock, float capacity,
                                        float stress) {
         if (JOINING.get() == kineticBlock) {
@@ -493,17 +483,14 @@ public final class CreateHooks {
         return true;
     }
 
-    /** Guards {@code KineticNetwork.updateNetwork}. */
     public static boolean updateNetwork(Object network) {
         return update(network, true, true);
     }
 
-    /** Guards {@code KineticNetwork.updateCapacity}. */
     public static boolean updateCapacity(Object network) {
         return update(network, true, false);
     }
 
-    /** Guards {@code KineticNetwork.updateStress}. */
     public static boolean updateStress(Object network) {
         return update(network, false, true);
     }
@@ -661,8 +648,6 @@ public final class CreateHooks {
     private static Set<Object> weakSet() {
         return Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
     }
-
-    // Create's members, by name.
 
     private record Member(Class<?> type, String name, int arguments) {
     }

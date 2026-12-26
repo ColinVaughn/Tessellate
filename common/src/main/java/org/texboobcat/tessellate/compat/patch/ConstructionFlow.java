@@ -35,7 +35,6 @@ final class ConstructionFlow {
     private final Map<Tracked, List<Place>> places = new IdentityHashMap<>();
     private final Map<Tracked, List<MethodInsnNode>> inits = new IdentityHashMap<>();
 
-    /** An uninitialized object at instruction {@code insn}, in a local or stack {@code slot}. */
     private record Place(int insn, boolean local, int slot) {
     }
 
@@ -101,7 +100,6 @@ final class ConstructionFlow {
         return this.frames[this.instructions.indexOf(newInsn)].getStackSize();
     }
 
-    /** Every constructor call whose receiver is the object {@code newInsn} creates. */
     List<MethodInsnNode> constructors(TypeInsnNode newInsn) {
         Tracked object = this.created.get(newInsn);
         return object == null ? List.of() : this.inits.getOrDefault(object, List.of());
@@ -265,7 +263,6 @@ final class ConstructionFlow {
             super(frame);
         }
 
-        // The receiver of a constructor call made at this frame, or null for other instructions.
         static Tracked receiver(Frame<Tracked> frame, AbstractInsnNode insn) {
             if (insn.getOpcode() != Opcodes.INVOKESPECIAL
                 || !"<init>".equals(((MethodInsnNode) insn).name)) {

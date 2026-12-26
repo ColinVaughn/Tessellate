@@ -3,6 +3,7 @@ package org.texboobcat.tessellate.region;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -44,15 +45,19 @@ class ConcurrentObject2ObjectMapTest {
         for (int i = 0; i < 100; i++) {
             map.put(i, i);
         }
-        int seen = 0;
-        for (int value : map.values()) {
-            map.remove(value + 1);
-            map.put(value + 1000, value);
-            seen++;
-            if (seen > 5000) {
-                break;
+
+        Set<Integer> seen = new HashSet<>();
+        for (int key : map.keySet()) {
+            assertTrue(seen.add(key), key + " came up twice");
+            if (key < 100) {
+                map.remove(key | 1);
+                map.put(key + 1000, key);
             }
         }
-        assertTrue(seen > 0);
+
+        // The even keys were there throughout, so the loop must reach every one.
+        for (int key = 0; key < 100; key += 2) {
+            assertTrue(seen.contains(key), key + " was skipped");
+        }
     }
 }

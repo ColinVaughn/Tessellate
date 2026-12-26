@@ -111,7 +111,6 @@ public final class ClassPatch {
         return this.versions;
     }
 
-    /** The target's binary name, such as {@code dev.ryanhcode.sable.util.LevelAccelerator}. */
     public String target() {
         return this.target;
     }
@@ -141,7 +140,6 @@ public final class ClassPatch {
             this.id = id;
         }
 
-        /** The mod this patch changes, and the versions it was checked against. */
         public Builder mod(String modId, String versionRange) {
             this.modId = modId;
             this.versions = VersionRange.parse(versionRange);

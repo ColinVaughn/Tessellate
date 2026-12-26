@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-/** Which movements an entity that ticks irregularly is told to make up for. */
 public final class CarriedEntityGameTestCases {
 
     private CarriedEntityGameTestCases() {

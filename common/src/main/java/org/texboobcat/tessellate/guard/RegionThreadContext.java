@@ -5,10 +5,7 @@ import org.texboobcat.tessellate.region.Region;
 
 import javax.annotation.Nullable;
 
-// Which region, if any, the current thread is ticking.
-//
-// A null current region means the main thread, which is allowed to touch anything. This is the
-// single source of truth used by the ownership guard during parallel execution.
+// No current region means the main thread, which may touch anything.
 public final class RegionThreadContext {
 
     private static final ThreadLocal<Binding> CURRENT = new ThreadLocal<>();

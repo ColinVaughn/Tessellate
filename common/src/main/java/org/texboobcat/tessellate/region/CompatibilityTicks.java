@@ -11,7 +11,6 @@ import org.texboobcat.tessellate.api.TessellateApi;
 import javax.annotation.Nullable;
 import java.util.function.Consumer;
 
-/** Internal routing for whole-tick compatibility fallbacks. */
 public final class CompatibilityTicks {
 
     private static final TickLock ENTITY_TICK_LOCK = new TickLock();

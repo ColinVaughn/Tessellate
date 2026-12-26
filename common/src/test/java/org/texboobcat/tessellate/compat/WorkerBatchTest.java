@@ -84,18 +84,26 @@ class WorkerBatchTest {
     }
 
     @Test
-    void aFullBufferRunsWithoutWaitingForTheTaskToEnd() {
+    void aFullBufferRunsAtExactlyTheCapacity() {
         WorkerBatch batch = new WorkerBatch(() -> true);
         Object lock = new Object();
         int[] ran = {0};
         for (int i = 0; i < WorkerBatch.CAPACITY - 1; i++) {
             batch.add(lock, () -> ran[0]++);
         }
-        assertEquals(0, ran[0]);
-
+        assertEquals(0, ran[0], "127 queued");
         batch.add(lock, () -> ran[0]++);
-
-        assertEquals(WorkerBatch.CAPACITY, ran[0]);
+        assertEquals(WorkerBatch.CAPACITY, ran[0], "the 128th runs the batch");
+        batch.add(lock, () -> ran[0]++);
+        assertEquals(WorkerBatch.CAPACITY, ran[0], "the 129th starts a new one");
+        batch.flush();
+        assertEquals(WorkerBatch.CAPACITY + 1, ran[0]);
+        for (int i = 0; i < 2 * WorkerBatch.CAPACITY; i++) {
+            batch.add(lock, () -> ran[0]++);
+        }
+        assertEquals(3 * WorkerBatch.CAPACITY + 1, ran[0], "two more full batches, nothing left");
+        batch.flush();
+        assertEquals(3 * WorkerBatch.CAPACITY + 1, ran[0]);
     }
 
     @Test

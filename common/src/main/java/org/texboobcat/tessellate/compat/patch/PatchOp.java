@@ -16,7 +16,6 @@ public interface PatchOp {
 
     void stage(ClassNode node, PatchContext context);
 
-    /** Adds {@code synchronized} to the selected methods. */
     static PatchOp synchronize(MethodQuery methods, Expect expect) {
         return (node, context) -> {
             List<MethodNode> selected = methods.select(node, context);
@@ -106,11 +105,8 @@ public interface PatchOp {
     }
 
     /**
-     * Replaces calls to the patched mod's own instance method {@code owner.name} of a class
-     * ({@code invokevirtual}) inside the selected methods with a static call to {@code hook}. The
-     * call's descriptor is the hook's minus the receiver, and must match the mod's exactly. Same
-     * as {@link #redirectModCalls(MethodQuery, CallKind, String, String, Sym, Expect)} with
-     * {@link CallKind#VIRTUAL}.
+     * As {@link #redirectModCalls(MethodQuery, CallKind, String, String, Sym, Expect)} with {@link
+     * CallKind#VIRTUAL}.
      */
     static PatchOp redirectModCalls(MethodQuery in, String owner, String name, Sym hook,
                                     Expect expect) {

@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 
-/** A level has one store of points of interest, which the villagers of every region search. */
 public final class PoiGameTestCases {
 
     private static final int SEARCHERS = 6;

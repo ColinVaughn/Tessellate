@@ -7,7 +7,6 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/** Stack map frame helpers for operations that add frames of their own. */
 final class Frames {
 
     private Frames() {
@@ -35,7 +34,6 @@ final class Frames {
         return false;
     }
 
-    /** The frame entry for a local or stack value of {@code type}. */
     static Object value(Type type) {
         return switch (type.getSort()) {
             case Type.BOOLEAN, Type.BYTE, Type.CHAR, Type.SHORT, Type.INT -> Opcodes.INTEGER;

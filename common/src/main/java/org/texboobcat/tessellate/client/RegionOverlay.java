@@ -18,7 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// Shader-backed world boundaries and a live map for server region snapshots.
 public final class RegionOverlay {
 
     private static final int[] COLORS = {

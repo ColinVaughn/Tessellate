@@ -8,14 +8,9 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.function.Consumer;
 
-// Walks block-entity tickers region by region, timing each region as it goes.
-//
-// Handed to vanilla's Level.tickBlockEntities loop in place of the flat list iterator,
-// so the removal check, shouldTickBlocksAt gate, and tick() call stay unchanged.
-// Only the order changes.
-//
-// A region's timer closes when the walk moves past its last ticker, so cost is attributed
-// without the caller needing to know regions exist.
+// Takes the place of the flat list iterator in vanilla's Level.tickBlockEntities loop, so the
+// loop's own checks still run and only the order changes. A region's timer stops when the walk
+// moves past its last ticker.
 final class RegionOrderedTickers implements Iterator<TickingBlockEntity> {
 
     // The level's own list, which remains the source of truth for membership.
@@ -81,11 +76,8 @@ final class RegionOrderedTickers implements Iterator<TickingBlockEntity> {
         return this.last;
     }
 
-    // Vanilla calls this for tickers whose block entity has been removed.
-    //
-    // The buffers are rebuilt from scratch each tick, so only the level's list needs the
-    // removal. It is a linear scan, but it runs only for a block entity destroyed part-way
-    // through the very tick that is iterating it, which is rare.
+    // Vanilla calls this for removed block entities. Only the level's list needs it, as the buffers
+    // are rebuilt every tick.
     @Override
     public void remove() {
         if (this.last == null) {

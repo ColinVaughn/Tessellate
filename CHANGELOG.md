@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.1] - 2026-12-26
+
+### Added
+- FastSuite 6.0.7 support: recipe lookups in regions use an index instead of waiting for FastSuite's
+  thread pool.
+
+### Fixes
+- Fixed a crash (`VerifyError` in `ServerSubLevel.tick`) with Sable and Gadgets & Gizmos installed.
+- Fixed shapeless recipes sometimes not matching, or crashing, when they are looked up in several
+  regions at once.
+
 ## [1.4.0] - 2026-12-26
 
 ### Fixes

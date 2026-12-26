@@ -555,7 +555,6 @@ class RedirectConstructionFramesTest {
         }
     }
 
-    /** Compiled by javac: a branch in the arguments of a construction in a constructor body. */
     public static final class InConstructor {
         private final List<Object> list;
 
@@ -581,14 +580,12 @@ class RedirectConstructionFramesTest {
         }
     }
 
-    /** Compiled by javac: a branch in the arguments of a construction passed to super. */
     public static final class InSuperCall extends Base {
         public InSuperCall(boolean small) {
             super(new ArrayList<>(small ? 1 : 2));
         }
     }
 
-    /** Compiled by javac: a branch in the arguments of a construction in a static initializer. */
     public static final class InStaticInit {
         static boolean small = Boolean.parseBoolean("true");
         public static final List<Object> LIST = new ArrayList<>(small ? 1 : 2);
@@ -649,7 +646,6 @@ class RedirectConstructionFramesTest {
         }
     }
 
-    /** The test's symbol table: one call per method, read back by {@link SymbolTable}. */
     @SuppressWarnings("unused")
     static final class Symbols {
         private Symbols() {

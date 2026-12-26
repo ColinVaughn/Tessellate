@@ -6,10 +6,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Every {@link ClassPatch} Tessellate ships, gathered from {@link CompatModules} and checked when
- * this class loads: module ids are unique, each patch belongs to its module's mod and version
- * range, and every patch and runtime hook id is unique and starts with its mod id. A mistake fails
- * here, at startup and in tests, rather than as a patch that silently never runs.
+ * Checked when this class loads, so a mistake in a module fails at startup and in tests rather than
+ * as a patch that silently never runs.
  */
 public final class PatchRegistry {
 
@@ -19,7 +17,6 @@ public final class PatchRegistry {
     private PatchRegistry() {
     }
 
-    /** Every patch of every module, in module order. */
     public static List<ClassPatch> all() {
         return PATCHES;
     }

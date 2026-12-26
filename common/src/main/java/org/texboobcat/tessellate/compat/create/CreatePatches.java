@@ -40,7 +40,6 @@ public final class CreatePatches {
     private static final String ROOT = "com.simibubi.create.";
     public static final String TORQUE_PROPAGATOR = ROOT + "content.kinetics.TorquePropagator";
     public static final String KINETIC_NETWORK = ROOT + "content.kinetics.KineticNetwork";
-    // Not patched.
     public static final String KINETIC_BLOCK_ENTITY =
         ROOT + "content.kinetics.base.KineticBlockEntity";
     public static final String LINK_HANDLER =

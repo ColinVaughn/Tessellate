@@ -34,7 +34,6 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-/** Records runtime compatibility failures without uploading raw server logs or stack traces. */
 public final class CompatibilityReporter {
 
     private static final Logger LOGGER = LogUtils.getLogger();

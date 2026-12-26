@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InjectorCheckTest {
 
@@ -65,6 +66,25 @@ class InjectorCheckTest {
             callFromTick(hit, "handler$zza000$onTick");
             assertEquals(List.of(), InjectorCheck.missing(hit, mixin), injector);
         }
+    }
+
+    @Test
+    void onlyTheInjectorsThatMissedAreNamed() {
+        ClassNode mixin = mixin();
+        MethodNode missed = new MethodNode(Opcodes.ACC_PRIVATE, "onStop", "()V", null, null);
+        missed.visibleAnnotations = new ArrayList<>(List.of(
+            new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/Inject;")));
+        mixin.methods.add(missed);
+        MethodNode shadow = new MethodNode(Opcodes.ACC_PUBLIC, "shadowed", "()V", null, null);
+        shadow.visibleAnnotations = new ArrayList<>(List.of(
+            new AnnotationNode("Lorg/spongepowered/asm/mixin/Shadow;")));
+        mixin.methods.add(shadow);
+        ClassNode target = target();
+        addMerged(target, "handler$zza000$onTick", MIXIN.replace('/', '.'));
+        callFromTick(target, "handler$zza000$onTick");
+
+        assertTrue(InjectorCheck.hasInjectors(mixin));
+        assertEquals(List.of("onStop"), InjectorCheck.missing(target, mixin));
     }
 
     private static ClassNode target() {
