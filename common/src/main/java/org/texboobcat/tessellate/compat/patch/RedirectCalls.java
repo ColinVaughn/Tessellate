@@ -28,10 +28,7 @@ import java.util.function.BiFunction;
  * {@link PatchOp#redirectCalls}: turns matching calls into calls of a static hook with the same
  * stack.
  *
- * Calls are edited in place. MixinExtras applies other mods' {@code @WrapOperation},
- * {@code @WrapWithCondition} and {@code @ModifyExpressionValue} after the patches, to instructions
- * it picked before them: replacing one it holds cuts the method's instruction list, and a call
- * taking other types than the original fails its handler checks.
+ * Calls are edited in place; see {@link CallEdit}.
  */
 final class RedirectCalls implements PatchOp {
 
@@ -268,82 +265,11 @@ final class RedirectCalls implements PatchOp {
             }
             found++;
             MemberRef replaced = MemberRef.of(insn);
-            context.stage(() -> retarget((MethodInsnNode) insn, exact(node, replaced, target)));
+            context.stage(() -> CallEdit.retarget(node, (MethodInsnNode) insn, target));
             context.note("redirected " + replaced.name() + " in " + method.name + " to "
                 + simpleOwner(target) + "." + target.name());
         }
         return found;
-    }
-
-    private static void retarget(MethodInsnNode insn, MemberRef target) {
-        insn.setOpcode(target.opcode());
-        insn.owner = target.owner();
-        insn.name = target.name();
-        insn.desc = target.desc();
-        insn.itf = target.itf();
-    }
-
-    // The hook, or a bridge to it in the patched class if the hook widens the call's receiver.
-    private static MemberRef exact(ClassNode node, MemberRef original, MemberRef hook) {
-        List<Type> arguments = new ArrayList<>(Arrays.asList(original.argumentTypes()));
-        if (!original.isStatic()) {
-            arguments.add(0, Type.getObjectType(original.owner()));
-        }
-        String desc = Type.getMethodDescriptor(original.returnType(),
-            arguments.toArray(Type[]::new));
-        if (desc.equals(hook.desc())) {
-            return hook;
-        }
-        String base = "tessellate$redirect$" + hook.name();
-        String name = base;
-        for (int i = 2; ; i++) {
-            MethodNode existing = method(node, name, desc);
-            if (existing == null) {
-                node.methods.add(bridge(name, desc, hook));
-                break;
-            }
-            if (calls(existing, hook)) {
-                break;
-            }
-            name = base + "$" + i;
-        }
-        return new MemberRef(Opcodes.INVOKESTATIC, node.name, name, desc,
-            (node.access & Opcodes.ACC_INTERFACE) != 0);
-    }
-
-    private static MethodNode method(ClassNode node, String name, String desc) {
-        for (MethodNode method : node.methods) {
-            if (method.name.equals(name) && method.desc.equals(desc)) {
-                return method;
-            }
-        }
-        return null;
-    }
-
-    private static boolean calls(MethodNode method, MemberRef hook) {
-        for (AbstractInsnNode insn : method.instructions) {
-            if (hook.matches(insn)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Synthetic, so that method queries skip it.
-    private static MethodNode bridge(String name, String desc, MemberRef hook) {
-        MethodNode bridge = new MethodNode(
-            Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, name, desc, null,
-            null);
-        int local = 0;
-        for (Type argument : Type.getArgumentTypes(desc)) {
-            bridge.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
-            local += argument.getSize();
-        }
-        bridge.instructions.add(hook.toInsn());
-        Type result = Type.getReturnType(desc);
-        bridge.visitInsn(result.getOpcode(Opcodes.IRETURN));
-        bridge.visitMaxs(Math.max(local, result.getSize()), local);
-        return bridge;
     }
 
     // Why the hook can't replace the call, or null if it can without changing the stack.

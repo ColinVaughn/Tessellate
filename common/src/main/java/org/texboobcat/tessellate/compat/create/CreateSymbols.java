@@ -15,7 +15,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /** Never loaded; see {@link org.texboobcat.tessellate.compat.patch.SymbolTable}. */
 @SuppressWarnings({"unused", "DataFlowIssue"})
@@ -163,8 +162,12 @@ final class CreateSymbols {
         return CreateHooks.joinSilently(network, kineticBlock, capacity, stress);
     }
 
-    static int hookSails(Object windmill) {
-        return CreateHooks.sails(windmill);
+    static Object hookContraptionOf(Object entity) {
+        return CreateHooks.contraptionOf(entity);
+    }
+
+    static int hookSailsOf(Object contraption) {
+        return CreateHooks.sailsOf(contraption);
     }
 
     static void hookTellingSignal(Object link) {
@@ -175,9 +178,16 @@ final class CreateSymbols {
         return CreateHooks.leaseContraption(contraption);
     }
 
-    static Object hookCacheFirst(ConcurrentHashMap<Object, Object> cache, Object key,
-                                 Object value) {
-        return CreateHooks.cacheFirst(cache, key, value);
+    static Object hookCachedFirst(Object first, Object value) {
+        return CreateHooks.cachedFirst(first, value);
+    }
+
+    static boolean hookHasNetwork(Map<?, ?> networks, Object id) {
+        return CreateHooks.hasNetwork(networks, id);
+    }
+
+    static Object hookNoBlockEntity(Level level, BlockPos pos) {
+        return CreateHooks.noBlockEntity(level, pos);
     }
 
     static Object hookPresent(Object kineticBlock) {

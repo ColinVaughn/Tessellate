@@ -4,6 +4,8 @@ import com.google.common.collect.MapMaker;
 import net.minecraft.core.BlockPos;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -33,10 +35,11 @@ final class SableCollisionBox {
     }
 
     /**
-     * Redirects {@code collide}'s one call to {@code blocks} to {@code hook}, which also takes the
-     * sub-level: the local variable that {@code logicalPose} was last called on.
+     * Passes the corners that {@code collide}'s one call to {@code blocks} takes through
+     * {@code lowest} and {@code highest}, which also take the sub-level: the local variable that
+     * {@code logicalPose} was last called on.
      */
-    static PatchOp limit(Sym blocks, Sym hook) {
+    static PatchOp limit(Sym blocks, Sym lowest, Sym highest) {
         return PatchOp.custom("limit the box to the sub-level's blocks", (node, context) -> {
             int calls = 0;
             for (MethodNode method : node.methods) {
@@ -46,7 +49,8 @@ final class SableCollisionBox {
                 for (AbstractInsnNode insn : method.instructions) {
                     if (context.resolve(blocks).matches(insn)) {
                         calls++;
-                        stage(method, insn, context.resolve(hook), context);
+                        stage(method, insn, context.resolve(lowest), context.resolve(highest),
+                            context);
                     }
                 }
             }
@@ -56,21 +60,29 @@ final class SableCollisionBox {
         });
     }
 
-    private static void stage(MethodNode method, AbstractInsnNode call, MemberRef hook,
-                              PatchContext context) {
+    private static void stage(MethodNode method, AbstractInsnNode call, MemberRef lowest,
+                              MemberRef highest, PatchContext context) {
         VarInsnNode subLevel = subLevelBefore(call);
         if (subLevel == null) {
             context.fail("no sub-level found before the box of blocks");
             return;
         }
         if (!context.claim(call)) {
-            context.fail("the box of blocks is already redirected");
+            context.fail("the box of blocks is already limited");
             return;
         }
         context.stage(() -> {
-            method.instructions.insertBefore(call, new VarInsnNode(Opcodes.ALOAD, subLevel.var));
-            method.instructions.set(call, hook.toInsn());
-            method.maxStack++;
+            // min, max -> low, min, max -> low, high
+            InsnList code = new InsnList();
+            code.add(new InsnNode(Opcodes.DUP2));
+            code.add(new VarInsnNode(Opcodes.ALOAD, subLevel.var));
+            code.add(lowest.toInsn());
+            code.add(new InsnNode(Opcodes.DUP_X2));
+            code.add(new InsnNode(Opcodes.POP));
+            code.add(new VarInsnNode(Opcodes.ALOAD, subLevel.var));
+            code.add(highest.toInsn());
+            method.instructions.insertBefore(call, code);
+            method.maxStack += 3;
         });
         context.note("the box of blocks ends where the sub-level's blocks do");
     }
@@ -122,12 +134,30 @@ final class SableCollisionBox {
 
         /** The blocks from {@code min} to {@code max} that are in the bounds, in the usual order. */
         Iterable<BlockPos> within(BlockPos min, BlockPos max) {
-            Bounds both = new Bounds(Math.max(min.getX(), this.minX),
+            Bounds both = this.and(min, max);
+            return both.isEmpty() ? List.of() : BlockPos.betweenClosed(both.minX, both.minY,
+                both.minZ, both.maxX, both.maxY, both.maxZ);
+        }
+
+        /**
+         * With no overlap, this and {@link #highest} are {@code min}, as a box between two
+         * corners has at least one block.
+         */
+        BlockPos lowest(BlockPos min, BlockPos max) {
+            Bounds both = this.and(min, max);
+            return both.isEmpty() ? min : new BlockPos(both.minX, both.minY, both.minZ);
+        }
+
+        BlockPos highest(BlockPos min, BlockPos max) {
+            Bounds both = this.and(min, max);
+            return both.isEmpty() ? min : new BlockPos(both.maxX, both.maxY, both.maxZ);
+        }
+
+        private Bounds and(BlockPos min, BlockPos max) {
+            return new Bounds(Math.max(min.getX(), this.minX),
                 Math.max(min.getY(), this.minY), Math.max(min.getZ(), this.minZ),
                 Math.min(max.getX(), this.maxX), Math.min(max.getY(), this.maxY),
                 Math.min(max.getZ(), this.maxZ));
-            return both.isEmpty() ? List.of() : BlockPos.betweenClosed(both.minX, both.minY,
-                both.minZ, both.maxX, both.maxY, both.maxZ);
         }
     }
 }

@@ -287,6 +287,7 @@ class CompatAuditTest {
             }
             ClassNode node = new ClassNode();
             new ClassReader(bytes).accept(node, 0);
+            LateWraps wraps = LateWraps.pick(node);
             List<ClassPatch> applied = new ArrayList<>();
             for (ClassPatch patch : targetPatches) {
                 PatchRecord record = patch.apply(node);
@@ -297,12 +298,26 @@ class CompatAuditTest {
                     outcomes.put(patch, "failed: " + record.detail());
                 }
             }
-            String invalid = verify(node, hierarchy);
+            String invalid = verifyWrapped(node, hierarchy, wraps);
             if (invalid != null) {
                 applied.forEach(patch -> outcomes.put(patch, invalid));
             }
         });
         return outcomes;
+    }
+
+    private static String verifyWrapped(ClassNode node, ClassHierarchy hierarchy,
+                                        LateWraps wraps) {
+        String invalid = verify(node, hierarchy);
+        if (invalid == null) {
+            invalid = wraps.problem();
+        }
+        if (invalid != null) {
+            return invalid;
+        }
+        wraps.apply();
+        invalid = verify(node, hierarchy);
+        return invalid == null ? null : "with every instruction wrapped, " + invalid;
     }
 
     // Null when the patched class type-checks as the JVM will check it, and serializes.

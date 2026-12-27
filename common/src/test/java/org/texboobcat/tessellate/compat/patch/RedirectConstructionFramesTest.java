@@ -29,10 +29,10 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.texboobcat.tessellate.compat.patch.RedirectConstructionsTest.assertFails;
 import static org.texboobcat.tessellate.compat.patch.RedirectConstructionsTest.defineVerified;
 import static org.texboobcat.tessellate.compat.patch.RedirectConstructionsTest.method;
 import static org.texboobcat.tessellate.compat.patch.RedirectConstructionsTest.read;
@@ -191,14 +191,13 @@ class RedirectConstructionFramesTest {
         assertEquals(List.of("sized 1"), Hooks.CALLS);
     }
 
-    // Frames javac never writes, which name the object where removing it would break them.
+    // Frames javac never writes. They stay valid, as the object stays.
 
     @ParameterizedTest
     @ValueSource(ints = {0, ClassReader.EXPAND_FRAMES})
-    void aFrameInDeadCodeNamingTheObjectFailsThePatch(int readFlags) throws Exception {
+    void aFrameInDeadCodeMayNameTheObject(int readFlags) throws Exception {
         // L0: new ArrayList; dup; iconst_1; <init>(I); areturn, then dead code whose frame holds
-        // the object L0 creates and initializes it. Valid, but once the new is gone L0 names
-        // iconst_1.
+        // the object L0 creates and initializes it.
         byte[] original = handWritten((make, created) -> {
             make.visitInsn(Opcodes.ICONST_1);
             init(make);
@@ -210,14 +209,12 @@ class RedirectConstructionFramesTest {
         });
         defineVerified(original);
 
-        assertFails(original, readFlags, patch(sized("make")), "in make, a stack map "
-            + "frame outside the arguments of new ArrayList(I)V names its uninitialized object");
+        assertRewritten(original, readFlags);
     }
 
     @ParameterizedTest
     @ValueSource(ints = {0, ClassReader.EXPAND_FRAMES})
-    void aFrameHoldingTheObjectElsewhereInTheArgumentsFailsThePatch(int readFlags)
-        throws Exception {
+    void aFrameMayHoldTheObjectElsewhereInTheArguments(int readFlags) throws Exception {
         // new; dup; iconst_1; goto L3, with dead code between whose frame has the object over
         // an int instead of under the arguments.
         byte[] original = handWritten((make, created) -> {
@@ -239,15 +236,12 @@ class RedirectConstructionFramesTest {
         });
         defineVerified(original);
 
-        assertFails(original, readFlags, patch(sized("make")), "in make, a stack map "
-            + "frame inside the arguments of new ArrayList(I)V names its uninitialized object "
-            + "other than as the two entries under them");
+        assertRewritten(original, readFlags);
     }
 
     @Test
-    void aOneEntryFrameNamingTheObjectFailsThePatch() throws Exception {
-        // As above, but the dead code's frame is same_locals_1_stack_item: one entry, which
-        // cannot hold both.
+    void aOneEntryFrameMayNameTheObject() throws Exception {
+        // As above, but the dead code's frame is same_locals_1_stack_item.
         byte[] original = handWritten((make, created) -> {
             Label call = new Label();
             make.visitInsn(Opcodes.ICONST_1);
@@ -264,21 +258,15 @@ class RedirectConstructionFramesTest {
         });
         defineVerified(original);
 
-        assertFails(original, 0, patch(sized("make")), "in make, a stack map frame "
-            + "inside the arguments of new ArrayList(I)V names its uninitialized object other "
-            + "than as the two entries under them");
-        // Expanded, the same frame is a full one holding one entry.
-        assertFails(original, ClassReader.EXPAND_FRAMES, patch(sized("make")),
-            "other than as the two entries under them");
+        assertRewritten(original, 0);
+        assertRewritten(original, ClassReader.EXPAND_FRAMES);
     }
 
     @ParameterizedTest
     @ValueSource(ints = {0, ClassReader.EXPAND_FRAMES})
-    void aDeadFrameNamingTheObjectInsideTheArgumentsFailsThePatch(int readFlags)
-        throws Exception {
+    void aDeadFrameInsideTheArgumentsMayNameTheObject(int readFlags) throws Exception {
         // new; dup; iconst_1; goto CALL, then dead code whose frame names the object exactly as
-        // the live one does and initializes it. Rewriting would leave that <init> without its
-        // receiver, and the verifier checks dead code against its frame too.
+        // the live one does and initializes it.
         byte[] original = handWritten((make, created) -> {
             Label call = new Label();
             make.visitInsn(Opcodes.ICONST_1);
@@ -295,16 +283,13 @@ class RedirectConstructionFramesTest {
         });
         defineVerified(original);
 
-        assertFails(original, readFlags, patch(sized("make")), "in make, a stack map frame in "
-            + "dead code names the uninitialized object of new ArrayList(I)V");
+        assertRewritten(original, readFlags);
     }
 
     @ParameterizedTest
     @ValueSource(ints = {0, ClassReader.EXPAND_FRAMES})
-    void aFrameRightAfterTheDupFailsThePatchWhenAnotherFrameIsBeforeTheNew(int readFlags)
-        throws Exception {
+    void framesMayBeRightBeforeTheNewAndRightAfterTheDup(int readFlags) throws Exception {
         // iconst_0; ifeq L; L: FRAME []; new; dup; FRAME [L, L]; iconst_1; <init>; areturn.
-        // Removing new and dup would put both frames at one offset, which no class file allows.
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "test/Subject", null,
             "java/lang/Object", null);
@@ -328,25 +313,18 @@ class RedirectConstructionFramesTest {
         byte[] original = writer.toByteArray();
         defineVerified(original);
 
-        assertFails(original, readFlags, patch(sized("make")), "in make, the arguments of new "
-            + "ArrayList(I)V start at a stack map frame");
+        assertRewritten(original, readFlags);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {0, ClassReader.EXPAND_FRAMES})
-    void aFrameRightAfterTheDupFailsThePatchEvenAlone(int readFlags) throws Exception {
-        // With no frame before the new, the rewrite would be valid, but nested constructions can
-        // bring two such frames together, and javac never starts arguments at a jump target, so
-        // any frame there is refused.
-        byte[] original = handWritten((make, created) -> {
-            make.visitFrame(Opcodes.F_FULL, 0, new Object[0], 2, new Object[]{created, created});
-            make.visitInsn(Opcodes.ICONST_1);
-            init(make);
-            make.visitInsn(Opcodes.ARETURN);
-        });
-        defineVerified(original);
+    private static void assertRewritten(byte[] original, int readFlags) throws Exception {
+        Hooks.CALLS.clear();
+        ClassNode node = read(original, readFlags);
 
-        assertFails(original, readFlags, patch(sized("make")), "start at a stack map frame");
+        PatchRecord record = patch(sized("make")).apply(node);
+
+        assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
+        assertInstanceOf(ArrayList.class, defineVerified(node).getMethod("make").invoke(null));
+        assertEquals(List.of("sized 1"), Hooks.CALLS);
     }
 
     private static List<Object> mixed(int readFlags, PatchOp... ops) throws Exception {
@@ -401,18 +379,19 @@ class RedirectConstructionFramesTest {
         return patched(subject, readFlags, in, patch(op));
     }
 
-    // Applies the patch to the javac-compiled class, checks that the method's frames were
-    // rewritten rather than dropped, and defines the result with its frames as they are.
+    // Defines the patched class without recomputing its frames.
     private static Class<?> patched(Class<?> subject, int readFlags, String in, ClassPatch patch)
         throws Exception {
         ClassNode node = read(compiled(subject), readFlags);
         assertTrue(uninitialized(method(node, in)).size() >= 2,
             "the subject should have frames naming an object under construction");
         Map<LabelNode, AbstractInsnNode> before = uninitializedEverywhere(node);
+        LateWraps wraps = LateWraps.pick(node);
 
         PatchRecord record = patch.apply(node);
 
         assertEquals(PatchRecord.Status.APPLIED, record.status(), record.detail());
+        assertNull(wraps.problem());
         assertFramesNameOnlyTheirOwnNews(node, before);
         return defineVerified(node);
     }

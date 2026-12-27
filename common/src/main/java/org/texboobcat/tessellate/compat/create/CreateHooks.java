@@ -325,15 +325,19 @@ public final class CreateHooks {
     }
 
     /** The first value wins when two regions fill a key at once. */
-    public static Object cacheFirst(ConcurrentHashMap<Object, Object> cache, Object key,
-                                    Object value) {
-        Object first = cache.putIfAbsent(key, value);
+    public static Object cachedFirst(@Nullable Object first, Object value) {
         return first != null ? first : value;
     }
 
     // A kinetic network can have blocks in several regions, when only the ends of a long shaft
     // are loaded. Its totals change under its lock. Its blocks are told outside the lock, each by
     // the region that owns it.
+
+    /** Stands in for a lookup that could wait for a region. The patch drops the result. */
+    @Nullable
+    public static BlockEntity noBlockEntity(Level level, BlockPos pos) {
+        return null;
+    }
 
     /** A kinetic block that is still in its level, or null. */
     @Nullable
@@ -345,6 +349,11 @@ public final class CreateHooks {
     public static Object orZero(Map<?, ?> amounts, Object kineticBlock) {
         Object amount = amounts.get(kineticBlock);
         return amount != null ? amount : 0.0F;
+    }
+
+    /** Always true: {@link #networkFor} makes a missing one. */
+    public static boolean hasNetwork(Map<?, ?> networks, Object id) {
+        return true;
     }
 
     public static Object networkFor(Map<Object, Object> networks, Object id) {
@@ -587,13 +596,15 @@ public final class CreateHooks {
     }
 
     /**
-     * How many sails a windmill has. The totals of its network ask from another region too, in
+     * What a windmill turns, or null. The totals of its network ask from another region too, in
      * which it can come apart at any moment.
      */
-    public static int sails(Object windmill) {
-        Object moved = read(classOf(CreatePatches.WINDMILL), windmill, "movedContraption");
-        Object contraption = moved == null ? null
-            : call(moved.getClass(), moved, "getContraption");
+    @Nullable
+    public static Object contraptionOf(@Nullable Object entity) {
+        return entity == null ? null : call(entity.getClass(), entity, "getContraption");
+    }
+
+    public static int sailsOf(@Nullable Object contraption) {
         return contraption == null ? 0
             : (int) call(contraption.getClass(), contraption, "getSailBlocks");
     }

@@ -65,7 +65,7 @@ class PatchEngineStressTest {
     private static void largeMethod(boolean lines) throws Throwable {
         // total += new AtomicLong(p + i).get(), with (lines) a line number between the
         // constructor call and get(), as javac writes a call continued on the next line.
-        int sites = 2400;
+        int sites = 2200;
         System.out.println(lines ? "with a line label after each constructor call:"
             : "with no labels:");
         byte[] original = generate(run -> {

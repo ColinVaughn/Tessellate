@@ -947,18 +947,27 @@ public final class SableHooks {
     private static final ClassValue<MethodHandle> MAX_Z = getter("maxZ", int.class);
 
     /**
-     * Replaces {@code BlockPos.betweenClosed} where Sable collides an entity with a sub-level: the
-     * same without the air around the sub-level's blocks, if there is much of it. Not on a client,
+     * The lowest corner of the box of blocks where Sable collides an entity with a sub-level: the
+     * box without the air around the sub-level's blocks, if there is much of it. Not on a client,
      * which learns the bounds only after the blocks.
      */
-    public static Iterable<BlockPos> collisionBlocks(BlockPos min, BlockPos max, Object subLevel) {
-        if (SableCollisionBox.isSmall(min, max)
-            || !(call(GET_LEVEL, subLevel) instanceof ServerLevel)) {
-            return BlockPos.betweenClosed(min, max);
-        }
-        SableCollisionBox.Bounds bounds = SableCollisionBox.boundsFor(RegionLinks.limit(),
-            subLevel, SableHooks::boundsOf);
-        return bounds == null ? BlockPos.betweenClosed(min, max) : bounds.within(min, max);
+    public static BlockPos lowestCollision(BlockPos min, BlockPos max, Object subLevel) {
+        SableCollisionBox.Bounds bounds = collisionBounds(min, max, subLevel);
+        return bounds == null ? min : bounds.lowest(min, max);
+    }
+
+    public static BlockPos highestCollision(BlockPos min, BlockPos max, Object subLevel) {
+        SableCollisionBox.Bounds bounds = collisionBounds(min, max, subLevel);
+        return bounds == null ? max : bounds.highest(min, max);
+    }
+
+    // Null if the box stays as it is.
+    @Nullable
+    private static SableCollisionBox.Bounds collisionBounds(BlockPos min, BlockPos max,
+                                                            Object subLevel) {
+        return SableCollisionBox.isSmall(min, max)
+            || !(call(GET_LEVEL, subLevel) instanceof ServerLevel) ? null
+            : SableCollisionBox.boundsFor(RegionLinks.limit(), subLevel, SableHooks::boundsOf);
     }
 
     static SableCollisionBox.Bounds boundsOf(Object subLevel) {

@@ -1,11 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [1.4.2] - 2026-12-27
 
 ### Fixes
 - Fixed serial fallbacks with Quark when animals look for feeding troughs in several regions, and animals
   walking to the wrong trough. Thanks to @noshricardo.
+- Fixed the server freezing with C2ME when a scheduled tick, such as flowing water, loads a chunk.
+  Thanks to @noshricardo.
 - NeoForge: fixed a crash or serial fallback when mods make fake players in several regions at once.
+- Fixed a crash (`VerifyError` in `SubLevelEntityCollision.collide`) with Sable and some of its add-ons.
+- Fixed crashes at startup when another mod changes the same Create or Sable code as Tessellate.
 
 ## [1.4.1] - 2026-12-26
 
