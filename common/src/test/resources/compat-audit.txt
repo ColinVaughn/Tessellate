@@ -186,3 +186,24 @@ neoforge fastsuite OQZRQcDM 6.0.7
 # Create (mod id create): CreatePatches and the create.* mixins. NeoForge only. Its jar holds
 # catnip, whose WorldAttached one of them targets.
 neoforge create UjX6dr61 6.0.10
+
+# Quark (mod id quark): quark.QuarkFeedingTroughMixin. NeoForge only.
+neoforge quark hWrgyOs5 4.1-473
+neoforge quark PRtPti1t 4.1-474
+neoforge quark IvW220rK 4.1-475
+neoforge quark 4yh9kJFj 4.1-476
+neoforge quark qcDWHGnS 4.1-477
+neoforge quark 6HWAd3tc 4.1-478
+neoforge quark dGSYpGOo 4.1-479
+neoforge quark hMLnxKZx 4.1-480
+neoforge quark 11lDI5sg 4.1-481
+neoforge quark yvp3Jbmk 4.1-482
+neoforge quark AfetPQW2 4.1-483
+neoforge quark dDePx0Jy 4.1-484
+neoforge quark 8uDGRJCr 4.1-485
+neoforge quark k4NCrqRq 4.1-486
+neoforge quark 18h0L19k 4.1-487
+neoforge quark pMjjsBGF 4.1-488
+neoforge quark PVhkl2hW 4.1-489
+neoforge quark EAcIW3dC 4.1-490
+neoforge quark ZVTWK6HS 4.1-491

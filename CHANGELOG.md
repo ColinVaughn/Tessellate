@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- Fixed serial fallbacks with Quark when animals look for feeding troughs in several regions, and animals
+  walking to the wrong trough. Thanks to @noshricardo.
+- NeoForge: fixed a crash or serial fallback when mods make fake players in several regions at once.
+
 ## [1.4.1] - 2026-12-26
 
 ### Added
