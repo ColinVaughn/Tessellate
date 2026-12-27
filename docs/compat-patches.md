@@ -660,7 +660,7 @@ What this changes for players:
 Plain [compat mixins](#mixin-or-classpatch), not `ClassPatch`es: each is a self-contained injection
 and none is in a `CompatModule`. Ids are `<mod>.<class name>`. Their `@At` targets name no Minecraft
 members; Minecraft types in handlers and `@Shadow`s are remapped with the jar. `compatAudit` checks
-each one against every release in its range, for every loader the mod ships for: 132 releases in
+each one against every release in its range, for every loader the mod ships for: 151 releases in
 all. In-game testing has been on NeoForge, and not of every release.
 
 | Mod | Release | Mixins | Change |
@@ -670,6 +670,7 @@ all. In-game testing has been on NeoForge, and not of every release.
 | Simple Voice Chat | 2.6.0 to 2.6.28 | `ServerProcessThreadMixin`, `ServerKeepAliveMixin`, `AudioSenderImplMixin` | The voice thread's connect and disconnect events, plugin callbacks and reconnect run through `MinecraftServer.execute`, in order. A connect or reconnect for a player who has left by then is dropped; disconnects always run. A player still online is leased first. The plugin API's `AUDIO_SENDERS` becomes a `ConcurrentHashMap`. |
 | Hunger Strike | 9.0.0 | `ExtendedPlayerMixin` | The static `startHungerMap`, written by every player tick, becomes a `ConcurrentHashMap`. Server player ticks run on the main thread, so this is defensive there; in singleplayer the client thread writes the same map. |
 | FastSuite | 6.0.7 | `CachedRecipeListMixin`, `AuxRecipeManagerMixin` | A region thread looks recipes up in an index instead of waiting for FastSuite's thread pool. See [FastSuite](#fastsuite). |
+| Quark | 4.1-473 to 4.1-491 | `QuarkFeedingTroughMixin` | The animals that use a feeding trough, and the fake players that hold its food, are in static collections. Both become concurrent, and a fake player goes to one animal only. An animal checks its own trough instead of every animal's, and clears up after animals that were removed. |
 
 Jade and Simple Voice Chat inject into javac-named lambdas, so a release that renames them is
 recorded as failed. Simple Voice Chat's keepalive lambda is `$3` up to 2.6.26 and `$5` from 2.6.27;

@@ -15,6 +15,7 @@
     "jade.BlockAccessorImplMixin",
     "jade.EntityAccessorImplMixin",
     "lithostitched.VillagerTypeMixin",
+    "quark.QuarkFeedingTroughMixin",
     "sable.LevelReusedVectorsMixin",
     "voicechat.AudioSenderImplMixin",
     "voicechat.ServerKeepAliveMixin",
