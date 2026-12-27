@@ -124,7 +124,16 @@ public final class RegionPause {
 
     /** Runs {@code wait} without the locks that this thread holds through {@link #holding}. */
     static boolean withoutHeldLocks(BooleanSupplier wait) {
-        return without(HELD.get(), wait);
+        Held held = HELD.get();
+        if (held == null) {
+            return wait.getAsBoolean();
+        }
+        HELD.set(null);
+        try {
+            return without(held, wait);
+        } finally {
+            HELD.set(held);
+        }
     }
 
     // Takes them again in the order they were taken in.
