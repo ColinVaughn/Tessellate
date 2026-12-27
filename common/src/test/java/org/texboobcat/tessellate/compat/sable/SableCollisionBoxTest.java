@@ -33,11 +33,12 @@ class SableCollisionBoxTest {
                 }
             }
 
-            List<BlockPos> actual = new ArrayList<>();
-            new SableCollisionBox.Bounds(from.getX(), from.getY(), from.getZ(), to.getX(),
-                to.getY(), to.getZ()).within(min, max).forEach(pos -> actual.add(pos.immutable()));
-
-            assertEquals(expected, actual);
+            SableCollisionBox.Bounds bounds = new SableCollisionBox.Bounds(from.getX(),
+                from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ());
+            assertEquals(expected, blocks(bounds.within(min, max)));
+            // A box given by its corners cannot be empty.
+            assertEquals(expected.isEmpty() ? List.of(min) : expected, blocks(
+                BlockPos.betweenClosed(bounds.lowest(min, max), bounds.highest(min, max))));
         }
     }
 
@@ -75,6 +76,12 @@ class SableCollisionBoxTest {
         assertFalse(SableCollisionBox.isSmall(BlockPos.ZERO, new BlockPos(3000, 6, 5)));
         assertFalse(SableCollisionBox.isSmall(new BlockPos(-20_000_000, -64, -20_000_000),
             new BlockPos(20_000_000, 319, 20_000_000)), "too many to count in an int");
+    }
+
+    private static List<BlockPos> blocks(Iterable<BlockPos> box) {
+        List<BlockPos> blocks = new ArrayList<>();
+        box.forEach(pos -> blocks.add(pos.immutable()));
+        return blocks;
     }
 
     private static BlockPos corner(Random random) {

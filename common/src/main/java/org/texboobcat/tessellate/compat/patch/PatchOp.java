@@ -133,10 +133,10 @@ public interface PatchOp {
      * of it, or a supertype the very next instruction takes the new object as: a field store, a
      * return, a call's last argument, a {@code throw}, a {@code pop}, or a cast the result fits.
      * A local variable store does not count. Only constructors whose arguments match the
-     * factory's are replaced. Arguments may branch: the stack map frames inside them are
-     * rewritten too. A construction this cannot rewrite safely, such as one with no {@code dup},
-     * an ambiguous constructor call, or its uninitialized object in a local or in a frame outside
-     * its arguments, fails the patch.
+     * factory's are replaced. The constructor of {@code type} still runs, for an object that is
+     * dropped, so it must have no side effects. A construction this cannot rewrite safely, such as
+     * one with no {@code dup}, an ambiguous constructor call, or its uninitialized object in a
+     * local, fails the patch.
      *
      * {@code type} is matched by name as written, not remapped, so it must be a JDK class or
      * one of the patched mod's own, never a Minecraft class.
@@ -157,7 +157,8 @@ public interface PatchOp {
 
     /**
      * A hand-written step. Stage every edit with {@link PatchContext#stage} and do all checks
-     * while staging, so staged edits cannot throw and the patch stays all or nothing.
+     * while staging, so staged edits cannot throw and the patch stays all or nothing. Never remove
+     * or replace an instruction, see {@link CallEdit}.
      */
     static PatchOp custom(String description, BiConsumer<ClassNode, PatchContext> step) {
         return new PatchOp() {

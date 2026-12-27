@@ -25,6 +25,7 @@ import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -35,7 +36,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * try/finally and synchronized blocks, with {@code long} values (two slots) under the
  * constructions. Frames are computed as javac would leave them. The patched class must keep the
  * frames the operations rewrote, pass the type-checking verifier as written, and compute exactly
- * what the original computes; a patch that fails must leave the class byte for byte as it was.
+ * what the original computes, also once other mods wrap every call and construction; a patch that
+ * fails must leave the class byte for byte as it was.
  */
 class PatchFuzzTest {
 
@@ -75,6 +77,7 @@ class PatchFuzzTest {
     void everyGeneratedShapePatchesToEquivalentVerifiedCode() throws Throwable {
         int applied = 0;
         int refused = 0;
+        int wrapped = 0;
         List<String> refusals = new ArrayList<>();
         long hooksBefore = Hooks.CALLS.get();
         for (int seed = 0; seed < SEEDS; seed++) {
@@ -83,6 +86,7 @@ class PatchFuzzTest {
             for (int flags : new int[] {0, ClassReader.EXPAND_FRAMES}) {
                 ClassNode node = read(original, flags);
                 byte[] before = PatchTestKit.bytes(node);
+                LateWraps wraps = LateWraps.pick(node);
                 PatchRecord record = fullPatch(Expect.optional()).apply(node);
                 if (record.status() != PatchRecord.Status.APPLIED) {
                     refused++;
@@ -118,10 +122,20 @@ class PatchFuzzTest {
                 ClassWriter writer = new FrameWriter(ClassWriter.COMPUTE_FRAMES);
                 node.accept(writer);
                 assertEquals("", checkClass(writer.toByteArray()), "seed " + seed);
+
+                assertNull(wraps.problem(), "seed " + seed);
+                wrapped += wraps.apply();
+                writer = new FrameWriter(ClassWriter.COMPUTE_FRAMES);
+                try {
+                    node.accept(writer);
+                } catch (MethodTooLargeException e) {
+                    continue;
+                }
+                assertArrayEquals(expected, run(writer.toByteArray()), "wrapped, seed " + seed);
             }
         }
-        System.out.printf("fuzz: %d seeds, %d applied, %d refused, %d hook calls%n", SEEDS,
-            applied, refused, Hooks.CALLS.get() - hooksBefore);
+        System.out.printf("fuzz: %d seeds, %d applied, %d refused, %d wrapped, %d hook calls%n",
+            SEEDS, applied, refused, wrapped, Hooks.CALLS.get() - hooksBefore);
         refusals.forEach(line -> System.out.println("  refused " + line));
         assertTrue(Hooks.CALLS.get() > hooksBefore, "the patched code never reached a hook");
         // Everything generated is javac-shaped; none of it needs refusing.

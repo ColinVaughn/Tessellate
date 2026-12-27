@@ -16,6 +16,7 @@ import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.texboobcat.tessellate.compat.patch.ClassPatch;
+import org.texboobcat.tessellate.compat.patch.LateWraps;
 import org.texboobcat.tessellate.compat.patch.PatchRecord;
 import org.texboobcat.tessellate.compat.patch.PatchTestKit;
 import org.texboobcat.tessellate.compat.patch.PatchTestKit.Probe;
@@ -31,6 +32,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -544,6 +546,7 @@ class SablePatchBytecodeTest {
                                                            Map<String, String> changes) {
         ClassNode node = SableStandIns.targets().get(target);
         ClassNode before = PatchTestKit.copy(node);
+        LateWraps wraps = LateWraps.pick(node);
 
         List<PatchRecord> records = PatchTestKit.applyRegistered(target, node);
 
@@ -559,6 +562,11 @@ class SablePatchBytecodeTest {
             PatchTestKit.apply1(id, stepwise);
         }
         assertArrayEquals(PatchTestKit.bytes(node), PatchTestKit.bytes(stepwise));
+
+        assertNull(wraps.problem());
+        wraps.apply();
+        ClassNode wrapped = PatchTestKit.finish(node);
+        PatchTestKit.verify(wrapped, SableStandIns.loader(wrapped));
     }
 
     @Test

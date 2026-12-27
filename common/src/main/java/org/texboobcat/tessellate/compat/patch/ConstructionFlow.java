@@ -95,11 +95,6 @@ final class ConstructionFlow {
         return this.frames[this.instructions.indexOf(insn)] != null;
     }
 
-    /** How many values are on the stack under the object {@code newInsn} creates. */
-    int depth(TypeInsnNode newInsn) {
-        return this.frames[this.instructions.indexOf(newInsn)].getStackSize();
-    }
-
     List<MethodInsnNode> constructors(TypeInsnNode newInsn) {
         Tracked object = this.created.get(newInsn);
         return object == null ? List.of() : this.inits.getOrDefault(object, List.of());
@@ -110,7 +105,7 @@ final class ConstructionFlow {
      * the entries {@code new} and {@code dup} leave on the stack: one entry from the {@code new}
      * to the {@code dup}, two adjacent entries from there to the constructor call, which takes
      * the upper one as its receiver, and none anywhere else, in a local or deeper in the stack.
-     * Then removing the {@code new} and {@code dup} shifts only what is above them.
+     * Then the constructor leaves the one reference to the object on top of the stack.
      */
     boolean confined(TypeInsnNode newInsn, AbstractInsnNode dup, MethodInsnNode init) {
         Tracked object = this.created.get(newInsn);

@@ -5,6 +5,8 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LineNumberNode;
@@ -14,6 +16,7 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 
 import java.util.ArrayList;
@@ -26,13 +29,12 @@ import java.util.Set;
  * {@link PatchOp#redirectConstructions}: turns {@code new T(args)} into {@code factory(args)}.
  *
  * javac compiles {@code new T(a, b)} to {@code new T; dup; <a>; <b>; invokespecial T.<init>(A,
- * B)V}. Removing the {@code new} and {@code dup} and calling {@code invokestatic factory(A, B)R}
- * instead leaves one object on the stack as before.
+ * B)V}. All of that stays, see {@link CallEdit}: the new object is dropped, and
+ * {@code invokestatic factory(A, B)R} gets the same arguments, kept in locals. So the constructor
+ * of {@code T} still runs, and must have no side effects.
  *
  * {@link ConstructionFlow} pairs each {@code new} with its constructor call and refuses any use of
- * the uninitialized object other than those two entries. {@link ConstructionFrames} drops the two
- * entries from the frames inside the arguments: Mixin recomputes frames, but the patch dump, the
- * audit and later transformers read the tree as it stands.
+ * the uninitialized object other than those two entries.
  *
  * Frames after the call may name {@code T}, so {@code R} must be {@code T} or a subtype. A
  * supertype is allowed only when the very next instruction consumes the result as that type, so it
@@ -56,8 +58,7 @@ final class RedirectConstructions implements PatchOp {
         this.expect = expect;
     }
 
-    private record Site(TypeInsnNode created, AbstractInsnNode dup, MethodInsnNode init,
-                        Runnable frames) {
+    private record Site(TypeInsnNode created, MethodInsnNode init) {
     }
 
     @Override
@@ -115,7 +116,6 @@ final class RedirectConstructions implements PatchOp {
             context.fail(this + ": could not analyze " + method.name + ": " + e.getMessage());
             return null;
         }
-        ConstructionFrames frames = ConstructionFrames.of(method);
         Joins joins = new Joins(method);
         String constructor = Type.getMethodDescriptor(Type.VOID_TYPE, target.argumentTypes());
         List<Site> sites = new ArrayList<>();
@@ -135,12 +135,12 @@ final class RedirectConstructions implements PatchOp {
                 // Another constructor of the type; not what this op replaces.
                 continue;
             }
-            String problem = this.problem(method, flow, frames, joins, created, init, target);
+            String problem = this.problem(method, flow, joins, created, init, target);
             if (problem != null) {
                 context.fail(this + ": in " + method.name + ", " + problem);
                 return null;
             }
-            sites.add(new Site(created, next(created), init, frames.removal(created)));
+            sites.add(new Site(created, init));
         }
         return sites;
     }
@@ -157,9 +157,8 @@ final class RedirectConstructions implements PatchOp {
     }
 
     // Why the construction can't be rewritten, or null if it can.
-    private String problem(MethodNode method, ConstructionFlow flow, ConstructionFrames frames,
-                           Joins joins, TypeInsnNode created, MethodInsnNode init,
-                           MemberRef target) {
+    private String problem(MethodNode method, ConstructionFlow flow, Joins joins,
+                           TypeInsnNode created, MethodInsnNode init, MemberRef target) {
         String what = "new " + simple(created.desc) + init.desc;
         AbstractInsnNode dup = next(created);
         if (dup == null || dup.getOpcode() != Opcodes.DUP) {
@@ -171,11 +170,6 @@ final class RedirectConstructions implements PatchOp {
         if (!flow.confined(created, dup, init)) {
             return "the uninitialized object of " + what + " is stored or moved before its "
                 + "constructor runs";
-        }
-        String framed = frames.problem(created, dup, init, flow.depth(created), what,
-            flow::reachable);
-        if (framed != null) {
-            return framed;
         }
         if (!fits(target.returnType(), Type.getObjectType(created.desc),
             consumer(method, joins, init))) {
@@ -311,7 +305,6 @@ final class RedirectConstructions implements PatchOp {
 
     private boolean claim(Site site, MethodNode method, PatchContext context) {
         boolean free = context.claim(site.created());
-        free &= context.claim(site.dup());
         free &= context.claim(site.init());
         if (!free) {
             context.fail(this + ": in " + method.name + ", new " + simple(site.created().desc)
@@ -321,14 +314,33 @@ final class RedirectConstructions implements PatchOp {
     }
 
     private void stageEdit(Site site, MethodNode method, MemberRef target, PatchContext context) {
-        context.stage(() -> {
-            site.frames().run();
-            method.instructions.remove(site.created());
-            method.instructions.remove(site.dup());
-            method.instructions.set(site.init(), target.toInsn());
-        });
+        // Shared by every construction in the method: one is done with them before the next stores.
+        int firstLocal = method.maxLocals;
+        context.stage(() -> edit(method, site.init(), target, firstLocal));
         context.note("constructed " + simple(site.created().desc) + " in " + method.name + " with "
             + simple(target.owner()) + "." + target.name());
+    }
+
+    private static void edit(MethodNode method, MethodInsnNode init, MemberRef target,
+                             int firstLocal) {
+        int local = firstLocal;
+        InsnList stores = new InsnList();
+        InsnList loads = new InsnList();
+        InsnList loadsAgain = new InsnList();
+        for (Type argument : target.argumentTypes()) {
+            stores.insert(new VarInsnNode(argument.getOpcode(Opcodes.ISTORE), local));
+            loads.add(new VarInsnNode(argument.getOpcode(Opcodes.ILOAD), local));
+            loadsAgain.add(new VarInsnNode(argument.getOpcode(Opcodes.ILOAD), local));
+            local += argument.getSize();
+        }
+        method.maxLocals = Math.max(method.maxLocals, local);
+        method.instructions.insertBefore(init, stores);
+        method.instructions.insertBefore(init, loads);
+        InsnList made = new InsnList();
+        made.add(new InsnNode(Opcodes.POP));
+        made.add(loadsAgain);
+        made.add(target.toInsn());
+        method.instructions.insert(init, made);
     }
 
     private static String simple(String internalName) {

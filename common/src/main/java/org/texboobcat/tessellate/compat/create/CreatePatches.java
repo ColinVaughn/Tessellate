@@ -6,15 +6,17 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
+import org.texboobcat.tessellate.compat.patch.CallEdit;
 import org.texboobcat.tessellate.compat.patch.ClassPatch;
 import org.texboobcat.tessellate.compat.patch.Expect;
+import org.texboobcat.tessellate.compat.patch.MemberRef;
 import org.texboobcat.tessellate.compat.patch.MethodQuery;
 import org.texboobcat.tessellate.compat.patch.PatchContext;
 import org.texboobcat.tessellate.compat.patch.PatchOp;
@@ -132,10 +134,13 @@ public final class CreatePatches {
     private static final Sym HOOK_REMOVE_UNLESS_JOINED = symbol("hookRemoveUnlessJoined");
     private static final Sym HOOK_JOIN = symbol("hookJoin");
     private static final Sym HOOK_JOIN_SILENTLY = symbol("hookJoinSilently");
-    private static final Sym HOOK_SAILS = symbol("hookSails");
+    private static final Sym HOOK_CONTRAPTION_OF = symbol("hookContraptionOf");
+    private static final Sym HOOK_SAILS_OF = symbol("hookSailsOf");
     private static final Sym HOOK_TELLING_SIGNAL = symbol("hookTellingSignal");
     private static final Sym MAP_REMOVE = symbol("mapRemove");
-    private static final Sym HOOK_CACHE_FIRST = symbol("hookCacheFirst");
+    private static final Sym HOOK_CACHED_FIRST = symbol("hookCachedFirst");
+    private static final Sym HOOK_HAS_NETWORK = symbol("hookHasNetwork");
+    private static final Sym HOOK_NO_BLOCK_ENTITY = symbol("hookNoBlockEntity");
     private static final Sym HOOK_PRESENT = symbol("hookPresent");
     private static final Sym HOOK_OR_ZERO = symbol("hookOrZero");
     private static final Sym HOOK_INIT_NETWORK = symbol("hookInitNetwork");
@@ -519,7 +524,7 @@ public final class CreatePatches {
 
     // level.getBlockEntity(pos) == this.blockEntity becomes true.
     private static void trustRemovedFlag(ClassNode node, PatchContext context) {
-        AbstractInsnNode call = only(node, context, "isAlive",
+        MethodInsnNode call = onlyCall(node, context, "isAlive",
             context.resolve(LEVEL_GET_BLOCK_ENTITY)::matches);
         if (call == null) {
             return;
@@ -530,17 +535,22 @@ public final class CreatePatches {
             context.fail("isAlive does not compare the block entity with a field");
             return;
         }
-        context.stage(() -> replace(find(node, "isAlive"), call, new InsnNode(Opcodes.POP2),
-            new VarInsnNode(Opcodes.ALOAD, 0),
-            new FieldInsnNode(Opcodes.GETFIELD, field.owner, field.name, field.desc)));
+        MemberRef hook = context.resolve(HOOK_NO_BLOCK_ENTITY);
+        context.stage(() -> {
+            CallEdit.retarget(node, call, hook);
+            find(node, "isAlive").instructions.insert(call, code(new InsnNode(Opcodes.POP),
+                new VarInsnNode(Opcodes.ALOAD, 0),
+                new FieldInsnNode(Opcodes.GETFIELD, field.owner, field.name, field.desc)));
+        });
         context.note("isAlive no longer looks the block entity up");
     }
 
     // level.getBlockEntity(pos) != member becomes present(member) != member.
     private static void trustRemovedMembers(ClassNode node, PatchContext context) {
-        MethodInsnNode present = context.resolve(HOOK_PRESENT).toInsn();
+        MemberRef none = context.resolve(HOOK_NO_BLOCK_ENTITY);
+        MemberRef present = context.resolve(HOOK_PRESENT);
         for (String name : List.of("calculateCapacity", "calculateStress")) {
-            AbstractInsnNode call = only(node, context, name,
+            MethodInsnNode call = onlyCall(node, context, name,
                 context.resolve(LEVEL_GET_BLOCK_ENTITY)::matches);
             if (call == null) {
                 return;
@@ -550,15 +560,18 @@ public final class CreatePatches {
                 context.fail(name + " does not compare the block entity with a member");
                 return;
             }
-            context.stage(() -> replace(find(node, name), call, new InsnNode(Opcodes.POP2),
-                new VarInsnNode(Opcodes.ALOAD, member.var), present.clone(null)));
+            context.stage(() -> {
+                CallEdit.retarget(node, call, none);
+                find(node, name).instructions.insert(call, code(new InsnNode(Opcodes.POP),
+                    new VarInsnNode(Opcodes.ALOAD, member.var), present.toInsn()));
+            });
         }
         context.note("calculateCapacity and calculateStress no longer look blocks up");
     }
 
     // if (!map.containsKey(id)) makes no network any more: map.get(id), a hook, does.
     private static void skipSeparateCreation(ClassNode node, PatchContext context) {
-        AbstractInsnNode call = only(node, context, "getOrCreateNetworkFor",
+        MethodInsnNode call = onlyCall(node, context, "getOrCreateNetworkFor",
             insn -> isCall(insn, "java/util/Map", "containsKey"));
         if (call == null) {
             return;
@@ -567,15 +580,14 @@ public final class CreatePatches {
             context.fail("getOrCreateNetworkFor does not make a network if there is none");
             return;
         }
-        context.stage(() -> replace(find(node, "getOrCreateNetworkFor"), call,
-            new InsnNode(Opcodes.POP2), new InsnNode(Opcodes.ICONST_1)));
+        MemberRef hook = context.resolve(HOOK_HAS_NETWORK);
+        context.stage(() -> CallEdit.retarget(node, call, hook));
         context.note("getOrCreateNetworkFor looks the network up once");
     }
 
-    // ((BearingContraption) this.movedContraption.getContraption()).getSailBlocks()
-    // becomes sails(this).
+    // A missing contraption counts as one without sails.
     private static void readSailsOnce(ClassNode node, PatchContext context) {
-        AbstractInsnNode sails = only(node, context, "getGeneratedSpeed",
+        MethodInsnNode sails = onlyCall(node, context, "getGeneratedSpeed",
             insn -> insn instanceof MethodInsnNode method && method.name.equals("getSailBlocks")
                 && method.desc.equals("()I"));
         if (sails == null) {
@@ -585,24 +597,23 @@ public final class CreatePatches {
         AbstractInsnNode contraption = cast.getPrevious();
         AbstractInsnNode moved = contraption == null ? null : contraption.getPrevious();
         if (cast.getOpcode() != Opcodes.CHECKCAST
-            || !(contraption instanceof MethodInsnNode method)
-            || !method.name.equals("getContraption")
+            || !(contraption instanceof MethodInsnNode getContraption)
+            || !getContraption.name.equals("getContraption")
             || !(moved instanceof FieldInsnNode field) || !field.name.equals("movedContraption")) {
             context.fail("getGeneratedSpeed does not count the sails of movedContraption");
             return;
         }
-        MethodInsnNode hook = context.resolve(HOOK_SAILS).toInsn();
-        MethodNode speed = find(node, "getGeneratedSpeed");
+        MemberRef contraptionOf = context.resolve(HOOK_CONTRAPTION_OF);
+        MemberRef sailsOf = context.resolve(HOOK_SAILS_OF);
         context.stage(() -> {
-            speed.instructions.remove(moved);
-            speed.instructions.remove(contraption);
-            speed.instructions.remove(cast);
-            speed.instructions.set(sails, hook);
+            CallEdit.retarget(node, getContraption, contraptionOf);
+            CallEdit.retarget(node, sails, sailsOf);
         });
         context.note("getGeneratedSpeed reads the contraption once");
     }
 
-    // this.receivedSignalChanged = false moves to the start, as tellingSignal(this).
+    // this.receivedSignalChanged = false moves to the start, as tellingSignal(this). The
+    // old write goes to a field that nothing reads.
     private static void clearMarkFirst(ClassNode node, PatchContext context) {
         AbstractInsnNode clear = only(node, context, "updateSelfAndAttached",
             insn -> insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTFIELD
@@ -617,15 +628,18 @@ public final class CreatePatches {
         MethodInsnNode hook = context.resolve(HOOK_TELLING_SIGNAL).toInsn();
         MethodNode method = find(node, "updateSelfAndAttached");
         context.stage(() -> {
-            method.instructions.set(clear, new InsnNode(Opcodes.POP2));
+            FieldInsnNode unread = (FieldInsnNode) clear;
+            unread.name = "tessellate$" + unread.name;
+            node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC, unread.name,
+                unread.desc, null, null));
             method.instructions.insert(code(new VarInsnNode(Opcodes.ALOAD, 0), hook));
         });
         context.note("updateSelfAndAttached clears the mark first");
     }
 
-    // map.put(key, entry); becomes entry = cacheFirst(map, key, entry);
+    // map.put(key, entry); becomes entry = cachedFirst(map.putIfAbsent(key, entry), entry);
     private static void keepFirstEntry(ClassNode node, PatchContext context) {
-        AbstractInsnNode put = only(node, context, "get",
+        MethodInsnNode put = onlyCall(node, context, "get",
             insn -> isCall(insn, "java/util/concurrent/ConcurrentHashMap", "put"));
         if (put == null) {
             return;
@@ -635,18 +649,29 @@ public final class CreatePatches {
             context.fail("get does not put a local and drop the result");
             return;
         }
-        MethodInsnNode hook = context.resolve(HOOK_CACHE_FIRST).toInsn();
+        MethodInsnNode hook = context.resolve(HOOK_CACHED_FIRST).toInsn();
         MethodNode method = find(node, "get");
         context.stage(() -> {
-            method.instructions.set(put.getNext(), new VarInsnNode(Opcodes.ASTORE, entry.var));
-            method.instructions.set(put, hook);
+            put.name = "putIfAbsent";
+            method.instructions.insert(put, code(new VarInsnNode(Opcodes.ALOAD, entry.var), hook,
+                new InsnNode(Opcodes.DUP), new VarInsnNode(Opcodes.ASTORE, entry.var)));
         });
         context.note("get keeps the first entry");
     }
 
+    private static void addDamageSourceHook(MethodNode method, FieldInsnNode field,
+                                            MethodInsnNode hook) {
+        if (field.getOpcode() == Opcodes.GETSTATIC) {
+            method.instructions.insert(field, code(new InsnNode(Opcodes.POP), hook));
+        } else {
+            method.instructions.insertBefore(field, code(new InsnNode(Opcodes.DUP), hook));
+            method.maxStack++;
+        }
+    }
+
     private static void ownDamageSource(ClassNode node, PatchContext context) {
-        MethodInsnNode get = context.resolve(HOOK_GET_DAMAGE_SOURCE).toInsn();
-        MethodInsnNode set = context.resolve(HOOK_SET_DAMAGE_SOURCE).toInsn();
+        MemberRef get = context.resolve(HOOK_GET_DAMAGE_SOURCE);
+        MemberRef set = context.resolve(HOOK_SET_DAMAGE_SOURCE);
         int found = 0;
         for (MethodNode method : node.methods) {
             for (AbstractInsnNode insn : method.instructions.toArray()) {
@@ -654,13 +679,13 @@ public final class CreatePatches {
                     || !field.name.equals("lastActiveDamageSource")) {
                     continue;
                 }
-                MethodInsnNode hook = field.getOpcode() == Opcodes.GETSTATIC ? get : set;
-                if (!hook.desc.contains(field.desc)) {
+                MemberRef hook = field.getOpcode() == Opcodes.GETSTATIC ? get : set;
+                if (!hook.desc().contains(field.desc)) {
                     context.fail("lastActiveDamageSource is a " + field.desc);
                     return;
                 }
                 found++;
-                context.stage(() -> method.instructions.set(field, hook.clone(null)));
+                context.stage(() -> addDamageSourceHook(method, field, hook.toInsn()));
             }
         }
         if (found != 4) {
@@ -729,15 +754,13 @@ public final class CreatePatches {
 
     // loc = this.determineGraphLocation() is null, for no rail, on a worker.
     private static void findRailOnMainThread(ClassNode node, PatchContext context) {
-        AbstractInsnNode call = only(node, context, "createEdgePoint",
+        MethodInsnNode call = onlyCall(node, context, "createEdgePoint",
             insn -> isCall(insn, node.name, "determineGraphLocation"));
         if (call == null) {
             return;
         }
-        MethodInsnNode hook = context.resolve(HOOK_FIND_RAIL).toInsn();
-        String found = Type.getReturnType(((MethodInsnNode) call).desc).getInternalName();
-        context.stage(() -> replace(find(node, "createEdgePoint"), call, hook,
-            new TypeInsnNode(Opcodes.CHECKCAST, found)));
+        MemberRef hook = context.resolve(HOOK_FIND_RAIL);
+        context.stage(() -> CallEdit.retarget(node, call, hook));
         context.note("createEdgePoint looks rails up on the main thread");
     }
 
@@ -780,17 +803,16 @@ public final class CreatePatches {
         return found.get(0);
     }
 
+    private static MethodInsnNode onlyCall(ClassNode node, PatchContext context, String name,
+                                           Predicate<AbstractInsnNode> wanted) {
+        return (MethodInsnNode) only(node, context, name, wanted);
+    }
+
     private static InsnList code(AbstractInsnNode... insns) {
         InsnList code = new InsnList();
         for (AbstractInsnNode insn : insns) {
             code.add(insn);
         }
         return code;
-    }
-
-    private static void replace(MethodNode method, AbstractInsnNode old,
-                                AbstractInsnNode... insns) {
-        method.instructions.insertBefore(old, code(insns));
-        method.instructions.remove(old);
     }
 }

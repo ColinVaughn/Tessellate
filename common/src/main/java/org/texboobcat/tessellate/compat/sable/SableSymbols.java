@@ -196,8 +196,12 @@ final class SableSymbols {
         return BlockPos.betweenClosed(min, max);
     }
 
-    static Object hookCollisionBlocks(BlockPos min, BlockPos max, Object subLevel) {
-        return SableHooks.collisionBlocks(min, max, subLevel);
+    static Object hookLowestCollision(BlockPos min, BlockPos max, Object subLevel) {
+        return SableHooks.lowestCollision(min, max, subLevel);
+    }
+
+    static Object hookHighestCollision(BlockPos min, BlockPos max, Object subLevel) {
+        return SableHooks.highestCollision(min, max, subLevel);
     }
 
     static boolean hookDeferWakeUp(Object pipeline, Object body) {

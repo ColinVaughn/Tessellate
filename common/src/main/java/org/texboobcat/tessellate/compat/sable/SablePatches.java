@@ -133,8 +133,10 @@ public final class SablePatches {
     private static final Sym HOOK_ANGULAR_VELOCITY =
         Sym.of(SableSymbols.TABLE, "hookAngularVelocity");
     private static final Sym BLOCKS_BETWEEN = Sym.of(SableSymbols.TABLE, "blocksBetween");
-    private static final Sym HOOK_COLLISION_BLOCKS =
-        Sym.of(SableSymbols.TABLE, "hookCollisionBlocks");
+    private static final Sym HOOK_LOWEST_COLLISION =
+        Sym.of(SableSymbols.TABLE, "hookLowestCollision");
+    private static final Sym HOOK_HIGHEST_COLLISION =
+        Sym.of(SableSymbols.TABLE, "hookHighestCollision");
     private static final Sym HOOK_ADD_OBJECT = Sym.of(SableSymbols.TABLE, "hookAddObject");
     private static final Sym HOOK_REMOVE_OBJECT =
         Sym.of(SableSymbols.TABLE, "hookRemoveObject");
@@ -491,7 +493,8 @@ public final class SablePatches {
             .target(ENTITY_COLLISION)
             .describe("An entity on a sub-level that has jumped far away is checked against the "
                 + "sub-level's blocks only, not all the air on the way.")
-            .op(SableCollisionBox.limit(BLOCKS_BETWEEN, HOOK_COLLISION_BLOCKS))
+            .op(SableCollisionBox.limit(BLOCKS_BETWEEN, HOOK_LOWEST_COLLISION,
+                HOOK_HIGHEST_COLLISION))
             .build()
     );
 

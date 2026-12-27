@@ -53,8 +53,7 @@ public final class PatchContext {
     }
 
     /**
-     * Claims an instruction for replacement; false if another operation already claimed it.
-     * Replacing an already replaced instruction would cut the method's instruction list.
+     * Claims an instruction to edit; false if another operation already claimed it.
      */
     public boolean claim(AbstractInsnNode insn) {
         return this.claimed.add(insn);

@@ -249,9 +249,12 @@ class SablePatchesContractTest {
         expected.put("blocksBetween", new MemberRef(Opcodes.INVOKESTATIC,
             "net/minecraft/core/BlockPos", "betweenClosed", "(Lnet/minecraft/core/BlockPos;"
             + "Lnet/minecraft/core/BlockPos;)Ljava/lang/Iterable;", false));
-        expected.put("hookCollisionBlocks", new MemberRef(Opcodes.INVOKESTATIC, hooks,
-            "collisionBlocks", "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
-            + "Ljava/lang/Object;)Ljava/lang/Iterable;", false));
+        String corner = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
+            + "Ljava/lang/Object;)Lnet/minecraft/core/BlockPos;";
+        expected.put("hookLowestCollision", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "lowestCollision", corner, false));
+        expected.put("hookHighestCollision", new MemberRef(Opcodes.INVOKESTATIC, hooks,
+            "highestCollision", corner, false));
         assertEquals(expected, SymbolTable.of(TABLE).all());
     }
 
@@ -316,8 +319,10 @@ class SablePatchesContractTest {
             "removeObject(Ljava/lang/Object;Ljava/lang/Object;)Z",
             "concurrentSet()Ljava/util/Set;",
             "poseBuffer([D)[D",
-            "collisionBlocks(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
-                + "Ljava/lang/Object;)Ljava/lang/Iterable;",
+            "lowestCollision(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
+                + "Ljava/lang/Object;)Lnet/minecraft/core/BlockPos;",
+            "highestCollision(Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;"
+                + "Ljava/lang/Object;)Lnet/minecraft/core/BlockPos;",
             "scratchMatrix(Lorg/joml/Matrix3d;)Lorg/joml/Matrix3d;",
             "scratchVector(Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
             "scratchVectors(Ljava/lang/Object;)Ljava/lang/Object;")), publicStatic);
