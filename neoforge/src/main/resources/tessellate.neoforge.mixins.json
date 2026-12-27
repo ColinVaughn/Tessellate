@@ -12,6 +12,7 @@
     "BlockSnapshotLevelMixin",
     "CapabilityListenerHolderMixin",
     "EntityChunkLoadMixin",
+    "FakePlayerFactoryMixin",
     "NeoForgeLevelMixin",
     "PersistentEntityCallbackMixin",
     "SectionStorageMixin",
