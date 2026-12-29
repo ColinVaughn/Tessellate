@@ -1,12 +1,19 @@
 # Tessellate
 
-Tessellate is a performance mod for Minecraft 1.21.1 servers, on Fabric and NeoForge. It splits the
+Tessellate is a performance mod for Minecraft 1.21.1 servers on NeoForge. It splits the
 loaded world into regions that are too far apart to affect each other within one tick, and ticks
 those regions on separate threads. When one region takes too long, Tessellate can slow that region
 down instead of the whole server.
 
 Download it from [CurseForge](https://www.curseforge.com/minecraft/mc-mods/tessellate). For help,
 use the [Tessellate Discord](https://discord.gg/dPY6zmHtr5).
+
+> [!IMPORTANT]
+> Fabric support has been dropped, AI was not used in the development of the mod beyond the extent of automated testing to ensure compatibility with other mods, crashes, and performance benchmarking as replacing rendering is very technically challenging and requires a lot of linear algebra and some calc 3 vector math any of which if wrong would cause incorrect rendering, and crashes. Fabric discord is toxic, they yap about everything but clearly ai generated uis are ignored. If you want Fabric support, you can fork the repo, revert the commit tagged above, and release it yourself. The MIT license allows it, just keep the license notice in there.
+>
+> My other mods will also drop fabric support later this took no code changes to do so.
+>
+> To read the write up, go to the [CurseForge page of Better2D](https://www.curseforge.com/minecraft/mc-mods/better2d).
 
 ## When it helps
 
