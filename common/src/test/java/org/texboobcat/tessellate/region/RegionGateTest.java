@@ -67,9 +67,28 @@ class RegionGateTest {
         assertTrue(gate.tryQueue(in(100)));
         spin(gate, started);
         started.await();
+        PhaseStats.reset();
         long waited = millisWaitingFor(gate);
         assertFalse(gate.isInFlight());
         assertTrue(waited >= 60 && waited < 1000, "waited " + waited + " ms");
+        assertCountedAsWait(waited);
+    }
+
+    private static void assertCountedAsWait(long millis) {
+        long counted = TimeUnit.NANOSECONDS.toMillis(
+            PhaseStats.snapshot(PhaseStats.Phase.REGION_WAITS).mainNanos());
+        assertTrue(counted >= millis - 20 && counted <= millis + 1,
+            "counted " + counted + " of " + millis + " ms");
+    }
+
+    @Test
+    void waitingForABatchCounts() {
+        RegionWorkers.start();
+        PhaseStats.reset();
+        Runnable slow = () -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(60));
+        long from = System.nanoTime();
+        RegionWorkers.runAllAndWait(List.of(slow, slow));
+        assertCountedAsWait(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - from));
     }
 
     @Test

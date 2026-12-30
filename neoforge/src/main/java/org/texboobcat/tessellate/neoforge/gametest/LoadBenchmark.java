@@ -95,6 +95,11 @@ public final class LoadBenchmark {
         return Integer.getInteger(PROPERTY + "." + name, fallback);
     }
 
+    // Above the size of the list, sites repeat, which shows the cost per region and player.
+    private static int siteCount() {
+        return setting("sites", SITES.size());
+    }
+
     private static final class Site {
         private final Kind kind;
         private final BlockPos center;
@@ -137,7 +142,7 @@ public final class LoadBenchmark {
         // Cramming would kill a random number of animals and change the load between runs.
         level.getGameRules().getRule(GameRules.RULE_MAX_ENTITY_CRAMMING).set(0, server);
         // Animals that unload come back as new objects, which the results would miss.
-        for (int i = 0; i < SITES.size(); i++) {
+        for (int i = 0; i < siteCount(); i++) {
             chunksOf(i).forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, true));
         }
     }
@@ -156,8 +161,8 @@ public final class LoadBenchmark {
         if (!chunksOf(number).allMatch(chunk -> level.hasChunk(chunk.x, chunk.z))) {
             return;
         }
-        build(level, SITES.get(number), number);
-        if (this.sites.size() == SITES.size()) {
+        build(level, SITES.get(number % SITES.size()), number);
+        if (this.sites.size() == siteCount()) {
             this.readyAt = System.nanoTime();
         }
     }

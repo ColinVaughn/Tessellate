@@ -14,6 +14,9 @@
     "EntityChunkLoadMixin",
     "FakePlayerFactoryMixin",
     "NeoForgeLevelMixin",
+    "PartEntityMixin",
+    "PartMoveMixin",
+    "PartSearchMixin",
     "PersistentEntityCallbackMixin",
     "SectionStorageMixin",
     "ServerLevelCapabilityInvalidationMixin"

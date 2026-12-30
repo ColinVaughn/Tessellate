@@ -45,6 +45,8 @@ final class MixinAudit {
     private static final String COERCE = "Lorg/spongepowered/asm/mixin/injection/Coerce;";
     private static final String WRAP_OPERATION =
         "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
+    private static final String WRAP_METHOD =
+        "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;";
     private static final String LOCAL = "Lcom/llamalad7/mixinextras/sugar/Local;";
     private static final Type OPERATION =
         Type.getType("Lcom/llamalad7/mixinextras/injector/wrapoperation/Operation;");
@@ -57,7 +59,7 @@ final class MixinAudit {
     };
     private static final Set<String> CLASS_ANNOTATIONS = Set.of(MIXIN, PSEUDO);
     private static final Set<String> MEMBER_ANNOTATIONS =
-        Set.of(SHADOW, FINAL, MUTABLE, UNIQUE, INJECT, WRAP_OPERATION);
+        Set.of(SHADOW, FINAL, MUTABLE, UNIQUE, INJECT, WRAP_OPERATION, WRAP_METHOD, COERCE);
     private static final Set<String> PARAMETER_ANNOTATIONS = Set.of(LOCAL, COERCE);
     private static final String SHADOW_PREFIX = "shadow$";
     private static final int DEFAULT_PRIORITY = 1000;
@@ -273,17 +275,22 @@ final class MixinAudit {
                 handler.invisibleAnnotations, INJECT);
             AnnotationNode wrap = annotation(handler.visibleAnnotations,
                 handler.invisibleAnnotations, WRAP_OPERATION);
-            if (inject == null && wrap == null) {
+            AnnotationNode wrapMethod = annotation(handler.visibleAnnotations,
+                handler.invisibleAnnotations, WRAP_METHOD);
+            if (inject == null && wrap == null && wrapMethod == null) {
                 continue;
             }
-            AnnotationNode injector = inject != null ? inject : wrap;
-            String where = (inject != null ? "@Inject " : "@WrapOperation ") + handler.name;
+            AnnotationNode injector = inject != null ? inject : wrap != null ? wrap : wrapMethod;
+            String where = (inject != null ? "@Inject " : wrap != null ? "@WrapOperation "
+                : "@WrapMethod ") + handler.name;
             keys(injector, where, inject != null
                 ? Set.of("method", "at", "cancellable", "remap", "require")
-                : Set.of("method", "at", "remap", "require"), problems);
+                : wrap != null ? Set.of("method", "at", "remap", "require")
+                : Set.of("method", "remap", "require"), problems);
             List<MethodNode> methods = new ArrayList<>();
             Set<MethodNode> added = new LinkedHashSet<>();
             for (String selector : strings(injector, "method")) {
+                int before = methods.size();
                 Matcher parsed = SELECTOR.matcher(selector);
                 if (!parsed.matches()) {
                     problems.add(where + ": the audit does not model the selector " + selector);
@@ -294,6 +301,10 @@ final class MixinAudit {
                         || method.desc.equals(parsed.group(2))) && !methods.contains(method)) {
                         methods.add(method);
                     }
+                }
+                if (wrapMethod != null && methods.size() == before) {
+                    problems.add(where + ": no method " + selector + " in "
+                        + target.runtimeName());
                 }
                 if (methods.isEmpty() && target.vanilla()) {
                     // Another mixin of the mod adds it. Compare it as the loader runs both mixins.
@@ -307,8 +318,15 @@ final class MixinAudit {
                     + target.runtimeName());
                 continue;
             }
+            if (wrapMethod != null) {
+                for (MethodNode method : methods) {
+                    handler(handler, false, method, null, where, isSubtype, problems);
+                }
+                continue;
+            }
             int points = 0;
             for (AnnotationNode at : annotations(injector, "at")) {
+                int before = points;
                 for (MethodNode method : methods) {
                     List<AbstractInsnNode> found = points(method, at, where, target, problems);
                     points += found.size();
@@ -319,6 +337,12 @@ final class MixinAudit {
                         handler(checked, inject != null, method, insn, where, isSubtype,
                             problems);
                     }
+                }
+                // Mixin allows some of several injection points to match nothing. With require = 0,
+                // so do we.
+                if (points == before && annotations(injector, "at").size() > 1
+                    && intValue(injector, "require", 1) != 0) {
+                    problems.add(where + ": nothing at " + value(at, "target"));
                 }
             }
             int require = Math.max(1, intValue(injector, "require", 1));
@@ -331,7 +355,9 @@ final class MixinAudit {
 
     private static List<AbstractInsnNode> points(MethodNode method, AnnotationNode at, String where,
                                                  Target target, List<String> problems) {
-        keys(at, where + " @At", Set.of("value", "target", "ordinal", "remap"), problems);
+        keys(at, where + " @At", "FIELD".equals(value(at, "value"))
+            ? Set.of("value", "target", "ordinal", "remap", "opcode")
+            : Set.of("value", "target", "ordinal", "remap"), problems);
         if (!target.vanilla() && Boolean.TRUE.equals(value(at, "remap"))) {
             problems.add(where
                 + ": the audit does not model refmap lookups in another mod's class");
@@ -373,6 +399,18 @@ final class MixinAudit {
                     }
                 }
             }
+            case "FIELD" -> {
+                String field = String.valueOf(value(at, "target"));
+                // Without an opcode, every read and write.
+                int opcode = intValue(at, "opcode", -1);
+                for (AbstractInsnNode insn : method.instructions) {
+                    if (insn instanceof FieldInsnNode access
+                        && (opcode < 0 || access.getOpcode() == opcode) && field.equals(
+                            "L" + access.owner + ";" + access.name + ":" + access.desc)) {
+                        found.add(insn);
+                    }
+                }
+            }
             default -> {
                 problems.add(where + ": the audit does not model @At(\"" + kind + "\")");
                 return List.of();
@@ -386,7 +424,7 @@ final class MixinAudit {
     }
 
     // As Mixin checks a handler against each injection point: its arguments, its return type and
-    // that a static target gets a static handler.
+    // that a static target gets a static handler. Without an instruction, it wraps the whole method.
     private static void handler(MethodNode handler, boolean inject, MethodNode method,
                                 AbstractInsnNode insn, String where,
                                 BiPredicate<String, String> isSubtype, List<String> problems) {
@@ -395,7 +433,7 @@ final class MixinAudit {
         boolean handlerStatic = (handler.access & Opcodes.ACC_STATIC) != 0;
         // Mixin's callback injector wants the same modifier; other injectors only refuse an
         // instance handler in a static method.
-        if (inject ? targetStatic != handlerStatic : targetStatic && !handlerStatic) {
+        if (inject || insn == null ? targetStatic != handlerStatic : targetStatic && !handlerStatic) {
             problems.add(where + (handlerStatic ? ": static, but its target" + at + " is not"
                 : ": not static, but its target" + at + " is"));
         }
@@ -418,9 +456,24 @@ final class MixinAudit {
             expected.add(Type.getReturnType(method.desc).getSort() == Type.VOID
                 ? CALLBACK_INFO : CALLBACK_INFO_RETURNABLE);
             returns = Type.VOID_TYPE;
+        } else if (insn == null) {
+            expected.addAll(List.of(Type.getArgumentTypes(method.desc)));
+            expected.add(OPERATION);
+            returns = Type.getReturnType(method.desc);
+        } else if (insn instanceof FieldInsnNode access) {
+            int opcode = access.getOpcode();
+            boolean writes = opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC;
+            if (opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD) {
+                expected.add(Type.getObjectType(access.owner));
+            }
+            if (writes) {
+                expected.add(Type.getType(access.desc));
+            }
+            expected.add(OPERATION);
+            returns = writes ? Type.VOID_TYPE : Type.getType(access.desc);
         } else {
             if (!(insn instanceof MethodInsnNode call)) {
-                problems.add(where + ": wraps something other than a call" + at);
+                problems.add(where + ": wraps something other than a call or a field" + at);
                 return;
             }
             if (call.getOpcode() != Opcodes.INVOKESTATIC) {
@@ -443,7 +496,8 @@ final class MixinAudit {
                 }
             }
         }
-        if (!Type.getReturnType(handler.desc).equals(returns)) {
+        if (!fits(Type.getReturnType(handler.desc), returns, has(handler.visibleAnnotations,
+            handler.invisibleAnnotations, COERCE), isSubtype)) {
             problems.add(where + ": returns " + Type.getReturnType(handler.desc) + ", but" + at
                 + " needs " + returns);
         }
@@ -555,7 +609,8 @@ final class MixinAudit {
 
     private static boolean isInjector(MethodNode method) {
         return has(method.visibleAnnotations, method.invisibleAnnotations, INJECT)
-            || has(method.visibleAnnotations, method.invisibleAnnotations, WRAP_OPERATION);
+            || has(method.visibleAnnotations, method.invisibleAnnotations, WRAP_OPERATION)
+            || has(method.visibleAnnotations, method.invisibleAnnotations, WRAP_METHOD);
     }
 
     // The @Mixin value classes, then its targets, in the order Mixin lists them.

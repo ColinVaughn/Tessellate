@@ -1,4 +1,8 @@
 {
   "replace": false,
-  "values": []
+  "values": [
+    { "id": "offroad:borehead_bearing", "required": false },
+    { "id": "simulated:docking_connector", "required": false },
+    { "id": "simulated:redstone_magnet", "required": false }
+  ]
 }

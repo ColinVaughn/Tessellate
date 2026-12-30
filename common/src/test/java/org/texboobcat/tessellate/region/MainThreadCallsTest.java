@@ -3,6 +3,7 @@ package org.texboobcat.tessellate.region;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.texboobcat.tessellate.compat.ae2.EnergyLock;
 import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
@@ -114,6 +115,57 @@ class MainThreadCallsTest {
         MainThreadCalls.release(held);
         this.gate.awaitIdle();
         assertSame(this.mainThread, this.got.get());
+    }
+
+    @Test
+    void onMainThreadHasTheMainThreadRunTheCall() {
+        run(this.gate, () -> this.got.set(
+            MainThreadCalls.onMainThread(Thread::currentThread)));
+        this.gate.awaitIdle();
+        assertSame(this.mainThread, this.got.get());
+    }
+
+    @Test
+    void onMainThreadRunsACallWithoutAResultOnce() {
+        AtomicInteger runs = new AtomicInteger();
+        run(this.gate, () -> this.got.set(MainThreadCalls.onMainThread(() -> {
+            runs.incrementAndGet();
+            return null;
+        })));
+        this.gate.awaitIdle();
+        assertNull(this.got.get());
+        assertEquals(1, runs.get());
+    }
+
+    @Test
+    void onMainThreadRunsTheCallItselfWhereItCannotWait() {
+        assertSame(this.mainThread, MainThreadCalls.onMainThread(Thread::currentThread));
+        RegionWorkers.submit(() -> this.got.set(
+            MainThreadCalls.onMainThread(Thread::currentThread)), this.failure::set);
+        RegionWorkers.awaitIdle();
+        assertTrue(this.got.get() instanceof Thread thread && thread != this.mainThread);
+    }
+
+    @Test
+    void onMainThreadRunsTheCallOnceIfTheWorkerGivesUpBefore() throws Exception {
+        Object lock = new Object();
+        CountDownLatch locked = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        run(this.gate, () -> {
+            synchronized (lock) {
+                locked.countDown();
+                this.got.set(MainThreadCalls.onMainThread(() -> {
+                    runs.incrementAndGet();
+                    return Thread.currentThread();
+                }));
+            }
+        });
+        locked.await();
+        synchronized (lock) {
+            assertTrue(this.got.get() instanceof Thread thread && thread != this.mainThread);
+        }
+        this.gate.awaitIdle();
+        assertEquals(1, runs.get());
     }
 
     // Else both would make the change.
@@ -673,5 +725,72 @@ class MainThreadCallsTest {
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Test
+    void aChangeIsPutOffWhereTheWorkerCannotWait() {
+        AtomicReference<Thread> changed = new AtomicReference<>();
+        RegionWorkers.submit(() -> MainThreadCalls.changeOnMainThread(
+            () -> changed.set(Thread.currentThread())), this.failure::set);
+        RegionWorkers.awaitIdle();
+        assertNull(changed.get());
+        DeferredMainThreadWork.drain();
+        assertSame(this.mainThread, changed.get());
+    }
+
+    @Test
+    void aWorkerThatCannotWaitTakesTheOtherAnswer() {
+        RegionWorkers.submit(() -> this.got.set(
+            MainThreadCalls.onMainThread(() -> "main", () -> "other")), this.failure::set);
+        RegionWorkers.awaitIdle();
+        assertEquals("other", this.got.get());
+    }
+
+    // As when an energy storage changes its block, for which the main thread waits for the region.
+    @Test
+    void energyThatARegionCouldNotMoveInTimeMovesAfterwards() {
+        EnergyLock lock = new EnergyLock();
+        lock.call(() -> {
+            run(this.gate, () -> this.got.set(
+                lock.call(Thread::currentThread, () -> null)));
+            this.gate.awaitIdle();
+            assertEquals("nothing yet", this.got.get());
+            return null;
+        }, () -> null);
+        this.gate.awaitIdle();
+        assertNull(this.failure.get());
+        assertSame(this.mainThread, this.got.get());
+    }
+
+    // As when a storage that fills up tells its network, whose lock the region has.
+    @Test
+    void aRegionWithAnotherEnergyLockDoesNotWaitForTheMainThread() {
+        EnergyLock network = new EnergyLock();
+        EnergyLock storage = new EnergyLock();
+        storage.call(() -> {
+            run(this.gate, () -> network.call(() -> {
+                this.got.set(storage.call(() -> network.call(() -> "moved", () -> "deferred"),
+                    () -> "not moved"));
+                return null;
+            }, () -> null));
+            this.gate.awaitIdle();
+            assertEquals("not moved", this.got.get());
+            return null;
+        }, () -> null);
+        assertNull(this.failure.get());
+    }
+
+    // It must not wait for the region either, which waits for it.
+    @Test
+    void anUndisturbedChangeDoesNothingForWorkers() throws Exception {
+        askInRegion();
+        waitUntilAsked();
+        MainThreadCalls.undisturbed(() -> {
+            this.gate.awaitIdle();
+            assertEquals("nothing yet", this.got.get());
+            return null;
+        });
+        this.gate.awaitIdle();
+        assertSame(this.mainThread, this.got.get());
     }
 }

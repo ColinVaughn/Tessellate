@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -52,9 +53,9 @@ class InjectorCheckTest {
     }
 
     @Test
-    void wrapOperationAndRedirectHandlersAreChecked() {
+    void injectAndRedirectHandlersAreChecked() {
         for (String injector : List.of(
-            "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;",
+            "Lorg/spongepowered/asm/mixin/injection/Inject;",
             "Lorg/spongepowered/asm/mixin/injection/Redirect;")) {
             ClassNode mixin = mixin(injector);
             ClassNode missed = target();
@@ -66,6 +67,128 @@ class InjectorCheckTest {
             callFromTick(hit, "handler$zza000$onTick");
             assertEquals(List.of(), InjectorCheck.missing(hit, mixin), injector);
         }
+    }
+
+    // MixinExtras wraps the call only after the plugin has checked.
+    @Test
+    void aWrapOperationCountsIfItsCallIsThere() {
+        ClassNode target = target();
+        addMerged(target, "wrapOperation$zza000$onTick", MIXIN.replace('/', '.'));
+        assertEquals(List.of("onTick"),
+            InjectorCheck.missing(target, wrap("tick", "Ltest/Events;fire")));
+
+        target.methods.get(0).instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,
+            "test/Events", "fire", "()V", false));
+        for (String[] hit : new String[][] {{"tick", "Ltest/Events;fire"},
+            {"tick()V", "Ltest/Events;fire()V"}}) {
+            assertEquals(List.of(), InjectorCheck.missing(target, wrap(hit[0], hit[1])));
+        }
+        for (String[] miss : new String[][] {{"stop", "Ltest/Events;fire"},
+            {"tick(I)V", "Ltest/Events;fire"}, {"tick", "Ltest/Events;fire(I)V"},
+            {"tick", "Ltest/Other;fire"}}) {
+            assertEquals(List.of("onTick"),
+                InjectorCheck.missing(target, wrap(miss[0], miss[1])));
+        }
+    }
+
+    @Test
+    void aWrapMethodCountsIfItsMethodIsThere() {
+        ClassNode target = target();
+        addMerged(target, "wrapMethod$zza000$onTick", MIXIN.replace('/', '.'));
+        ClassNode mixin = mixin("Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;");
+        AnnotationNode wrap = mixin.methods.get(0).visibleAnnotations.get(0);
+        for (String method : List.of("tick", "tick()V")) {
+            wrap.values = new ArrayList<>(List.of("method", List.of(method)));
+            assertEquals(List.of(), InjectorCheck.missing(target, mixin));
+        }
+        for (String method : List.of("stop", "tick(I)V")) {
+            wrap.values = new ArrayList<>(List.of("method", List.of(method)));
+            assertEquals(List.of("onTick"), InjectorCheck.missing(target, mixin));
+        }
+        wrap.values = new ArrayList<>(List.of("method", List.of("tick", "stop")));
+        assertEquals(List.of("onTick"), InjectorCheck.missing(target, mixin));
+    }
+
+    @Test
+    void aWrappedReadOfAFieldCounts() {
+        ClassNode target = target();
+        String field = "Ltest/Events;all:Ljava/util/ArrayList;";
+        assertEquals(List.of("onTick"), InjectorCheck.missing(target, wrap("tick", field)));
+
+        target.methods.get(0).instructions.insert(new FieldInsnNode(Opcodes.GETSTATIC,
+            "test/Events", "all", "Ljava/util/ArrayList;"));
+        assertEquals(List.of(), InjectorCheck.missing(target, wrap("tick", field)));
+        assertEquals(List.of("onTick"), InjectorCheck.missing(target,
+            wrap("tick", "Ltest/Events;all:Ljava/util/List;")));
+
+        assertEquals(List.of(), InjectorCheck.missing(target,
+            withOpcode(wrap("tick", field), Opcodes.GETSTATIC)));
+        assertEquals(List.of("onTick"), InjectorCheck.missing(target,
+            withOpcode(wrap("tick", field), Opcodes.PUTSTATIC)));
+    }
+
+    private static ClassNode withOpcode(ClassNode mixin, int opcode) {
+        for (MethodNode handler : mixin.methods) {
+            for (AnnotationNode injector : handler.visibleAnnotations) {
+                Object at = injector.values.get(injector.values.indexOf("at") + 1);
+                AnnotationNode point = (AnnotationNode) (at instanceof List<?> all ? all.get(0) : at);
+                point.values = new ArrayList<>(point.values);
+                point.values.addAll(List.of("opcode", opcode));
+            }
+        }
+        return mixin;
+    }
+
+    // MixinExtras wraps the call of the redirect.
+    @Test
+    void aCallThatAnotherMixinRedirectsCounts() {
+        String call = "Ltest/Events;fire(I)Z";
+        for (String descriptor : List.of("(Ltest/Events;I)Z", "(I)Z",
+            "(Ltest/Events;ILjava/lang/String;)Z")) {
+            ClassNode target = target();
+            String redirect = "redirect$zzb000$other";
+            MethodNode handler = new MethodNode(Opcodes.ACC_PRIVATE, redirect, descriptor, null, null);
+            target.methods.get(0).instructions.insert(new MethodInsnNode(Opcodes.INVOKEVIRTUAL,
+                target.name, redirect, descriptor, false));
+            target.methods.add(handler);
+            assertEquals(List.of("onTick"), InjectorCheck.missing(target, wrap("tick", call)));
+
+            addMerged(target, redirect, "test.compat.OtherMixin");
+            target.methods.get(target.methods.size() - 1).desc = descriptor;
+            assertEquals(List.of(), InjectorCheck.missing(target, wrap("tick", call)));
+            assertEquals(List.of("onTick"), InjectorCheck.missing(target,
+                wrap("tick", "Ltest/Events;fire(J)Z")));
+            assertEquals(descriptor.startsWith("(L") ? List.of() : List.of("onTick"),
+                InjectorCheck.missing(target, wrap("tick", "Ltest/Events;fire")));
+        }
+    }
+
+    @Test
+    void aCallOfAnotherMixinsHelperIsNoRedirect() {
+        ClassNode target = target();
+        String helper = "modify$zzb000$other";
+        addMerged(target, helper, "test.compat.OtherMixin");
+        target.methods.get(target.methods.size() - 1).desc = "(I)Z";
+        target.methods.get(0).instructions.insert(new MethodInsnNode(Opcodes.INVOKEVIRTUAL,
+            target.name, helper, "(I)Z", false));
+        assertEquals(List.of("onTick"),
+            InjectorCheck.missing(target, wrap("tick", "Ltest/Events;fire(I)Z")));
+    }
+
+    // With @Local, MixinExtras adds a method that calls the handler even if nothing is wrapped.
+    @Test
+    void theBridgeOfAWrapOperationDoesNotCount() {
+        ClassNode target = target();
+        String handler = "wrapOperation$zza000$onTick";
+        addMerged(target, handler, MIXIN.replace('/', '.'));
+        MethodNode bridge = new MethodNode(Opcodes.ACC_PRIVATE, handler + "$mixinextras$bridge$1",
+            "()V", null, null);
+        bridge.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, target.name, handler,
+            "()V", false));
+        target.methods.add(bridge);
+
+        assertEquals(List.of("onTick"),
+            InjectorCheck.missing(target, wrap("tick", "Ltest/Events;fire")));
     }
 
     @Test
@@ -107,6 +230,15 @@ class InjectorCheckTest {
         MethodNode handler = new MethodNode(Opcodes.ACC_PRIVATE, "onTick", "()V", null, null);
         handler.visibleAnnotations = new ArrayList<>(List.of(new AnnotationNode(injector)));
         node.methods.add(handler);
+        return node;
+    }
+
+    private static ClassNode wrap(String method, String call) {
+        ClassNode node = mixin("Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;");
+        AnnotationNode at = new AnnotationNode("Lorg/spongepowered/asm/mixin/injection/At;");
+        at.values = new ArrayList<>(List.of("value", "INVOKE", "target", call));
+        node.methods.get(0).visibleAnnotations.get(0).values = new ArrayList<>(List.of(
+            "method", List.of(method), "at", List.of(at)));
         return node;
     }
 

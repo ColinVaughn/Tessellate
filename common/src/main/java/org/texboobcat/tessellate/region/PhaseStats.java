@@ -21,7 +21,9 @@ public final class PhaseStats {
         ENTITIES("entities"),
         BLOCK_ENTITIES("block-entities"),
         PATHFINDING("pathfinding"),
-        DEFERRED_COMMITS("deferred-commits");
+        DEFERRED_COMMITS("deferred-commits"),
+        // Time the main thread is blocked on regions.
+        REGION_WAITS("region-waits");
 
         private final String label;
 
@@ -35,7 +37,7 @@ public final class PhaseStats {
     }
 
     public record Snapshot(Phase phase, long workerCalls, long mainCalls,
-                           long workerNanos, long mainNanos, long waitNanos,
+                           long workerNanos, long mainNanos,
                            int active, int maxConcurrent, long failures) {
     }
 
@@ -81,10 +83,6 @@ public final class PhaseStats {
         }
     }
 
-    public static void addWait(Phase phase, long nanos) {
-        counter(phase).waitNanos.add(Math.max(0L, nanos));
-    }
-
     public static void failed(Phase phase) {
         counter(phase).failures.increment();
     }
@@ -92,7 +90,7 @@ public final class PhaseStats {
     public static Snapshot snapshot(Phase phase) {
         Counter counter = counter(phase);
         return new Snapshot(phase, counter.workerCalls.sum(), counter.mainCalls.sum(),
-            counter.workerNanos.sum(), counter.mainNanos.sum(), counter.waitNanos.sum(),
+            counter.workerNanos.sum(), counter.mainNanos.sum(),
             counter.active.get(), counter.maxConcurrent.get(), counter.failures.sum());
     }
 
@@ -115,7 +113,6 @@ public final class PhaseStats {
         private final LongAdder mainCalls = new LongAdder();
         private final LongAdder workerNanos = new LongAdder();
         private final LongAdder mainNanos = new LongAdder();
-        private final LongAdder waitNanos = new LongAdder();
         private final AtomicInteger active = new AtomicInteger();
         private final AtomicInteger maxConcurrent = new AtomicInteger();
         private final LongAdder failures = new LongAdder();
@@ -125,7 +122,6 @@ public final class PhaseStats {
             this.mainCalls.reset();
             this.workerNanos.reset();
             this.mainNanos.reset();
-            this.waitNanos.reset();
             this.active.set(0);
             this.maxConcurrent.set(0);
             this.failures.reset();

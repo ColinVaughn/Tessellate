@@ -6,6 +6,7 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
@@ -31,6 +32,7 @@ final class BenchmarkPlayer {
 
     private static final double WALK = 0.216;
     private static final double FLY = 0.55;
+    private static final double EDGE = 3.0;
     private static final int RADIUS = 21;
 
     private final ServerPlayer player;
@@ -94,8 +96,20 @@ final class BenchmarkPlayer {
         answer(now);
         double x = this.player.getX() + FLY;
         ServerLevel level = this.player.serverLevel();
+        // Stop short of missing terrain. Next to it, the player's collision check makes vanilla
+        // block the whole server until the chunk is generated, which this benchmark does not
+        // measure.
+        if (missing(level, x + EDGE, this.player.getZ() - EDGE)
+            || missing(level, x + EDGE, this.player.getZ() + EDGE)) {
+            return;
+        }
         moveTo(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) x,
             this.player.getBlockZ()) + 12.0, this.player.getZ());
+    }
+
+    private static boolean missing(ServerLevel level, double x, double z) {
+        return level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(x),
+            SectionPos.blockToSectionCoord(z)) == null;
     }
 
     private void moveTo(double x, double y, double z) {

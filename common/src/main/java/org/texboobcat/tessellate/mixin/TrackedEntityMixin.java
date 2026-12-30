@@ -1,29 +1,60 @@
 package org.texboobcat.tessellate.mixin;
 
+import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.network.ServerPlayerConnection;
+import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.texboobcat.tessellate.region.TrackedEntityMap;
 
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 // Events, damage, equipment and the like are sent from the region of an entity, while the main thread
 // updates who sees it for players of other regions.
 @Mixin(targets = "net.minecraft.server.level.ChunkMap$TrackedEntity")
-public abstract class TrackedEntityMixin {
+public abstract class TrackedEntityMixin implements TrackedEntityMap.Tracked {
+
+    @Shadow
+    @Final
+    Entity entity;
 
     @Shadow
     @Final
     @Mutable
     private Set<ServerPlayerConnection> seenBy;
 
+    @Unique
+    private volatile boolean tessellate$tracked;
+
     @Inject(method = "<init>", at = @At("RETURN"))
-    private void tessellate$makeConcurrent(CallbackInfo ci) {
-        this.seenBy = ConcurrentHashMap.newKeySet();
+    private void tessellate$makeConcurrent(ChunkMap map, Entity entity, int range, int interval,
+                                           boolean trackDelta, CallbackInfo ci) {
+        this.seenBy = ((TrackedEntityMap.Access) map).tessellate$trackedEntities().newSeenBy(this);
+    }
+
+    @Override
+    public Entity tessellate$entity() {
+        return this.entity;
+    }
+
+    @Override
+    public Set<ServerPlayerConnection> tessellate$seenBy() {
+        return this.seenBy;
+    }
+
+    @Override
+    public boolean tessellate$isTracked() {
+        return this.tessellate$tracked;
+    }
+
+    @Override
+    public void tessellate$setTracked(boolean tracked) {
+        this.tessellate$tracked = tracked;
     }
 }

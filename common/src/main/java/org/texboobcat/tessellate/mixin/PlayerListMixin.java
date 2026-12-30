@@ -17,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.texboobcat.tessellate.Config;
+import org.texboobcat.tessellate.region.ConcurrentObject2ObjectMap;
 import org.texboobcat.tessellate.region.EntityLeases;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.RegionTracker;
@@ -48,6 +49,11 @@ public abstract class PlayerListMixin {
     @Shadow
     @Final
     @Mutable
+    private Map<UUID, ServerPlayer> playersByUUID;
+
+    @Shadow
+    @Final
+    @Mutable
     private Map<UUID, ServerStatsCounter> stats;
 
     @Shadow
@@ -59,6 +65,7 @@ public abstract class PlayerListMixin {
     @Inject(method = "<init>", at = @At("RETURN"))
     private void tessellate$sharePlayers(CallbackInfo ci) {
         this.players = new SharedPlayerList<>();
+        this.playersByUUID = new ConcurrentObject2ObjectMap<>();
         this.stats = new ConcurrentHashMap<>();
         this.advancements = new ConcurrentHashMap<>();
     }

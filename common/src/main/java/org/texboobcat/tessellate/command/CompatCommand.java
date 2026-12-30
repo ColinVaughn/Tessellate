@@ -9,6 +9,7 @@ import org.texboobcat.tessellate.api.TessellateApi;
 import org.texboobcat.tessellate.compat.patch.PatchLedger;
 import org.texboobcat.tessellate.compat.patch.PatchRecord;
 import org.texboobcat.tessellate.region.MainThreadTypes;
+import org.texboobcat.tessellate.region.LevelScans;
 import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
 import org.texboobcat.tessellate.region.RegionTracker;
 
@@ -73,10 +74,12 @@ final class CompatCommand {
         }
         boolean regions = RegionTracker.resetDegradedSerial();
         boolean spawning = ParallelNaturalSpawner.resetDegradedSerial();
+        boolean scans = LevelScans.resetFallback();
+        boolean any = regions || spawning || scans;
         source.sendSuccess(() -> Component.literal("tessellate: "
-            + (regions || spawning ? "parallel ticking re-enabled (regions: " + regions
-                + ", natural spawning: " + spawning + ")"
+            + (any ? "parallel ticking re-enabled (regions: " + regions
+                + ", natural spawning: " + spawning + ", level scans: " + scans + ")"
                 : "nothing to reset; no runtime fallback is active")), true);
-        return regions || spawning ? 1 : 0;
+        return any ? 1 : 0;
     }
 }

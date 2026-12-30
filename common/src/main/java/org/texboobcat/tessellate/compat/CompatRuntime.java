@@ -8,6 +8,9 @@ import org.texboobcat.tessellate.compat.patch.PatchLedger;
 import org.texboobcat.tessellate.compat.patch.PatchRecord;
 import org.texboobcat.tessellate.compat.patch.PatchRegistry;
 import org.texboobcat.tessellate.compat.patch.RuntimeHooks;
+import org.texboobcat.tessellate.region.TrackedEntityMap;
+
+import java.util.List;
 
 /**
  * Runtime half of the built-in mod compatibility; {@code CompatPatchPlugin} is the bytecode half.
@@ -15,12 +18,17 @@ import org.texboobcat.tessellate.compat.patch.RuntimeHooks;
 public final class CompatRuntime {
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    // Mods with their own rules for which players see an entity.
+    private static final List<String> OWN_ENTITY_TRACKING = List.of("vmp", "immersive_portals_core");
 
     private CompatRuntime() {
     }
 
     public static void init() {
         WorkerBatch.install();
+        if (OWN_ENTITY_TRACKING.stream().anyMatch(Platform::isModLoaded)) {
+            TrackedEntityMap.lookAtAllEntities();
+        }
         for (CompatModule module : PatchRegistry.modules()) {
             if (Platform.isModLoaded(module.modId())) {
                 RuntimeHooks.install(module, Platform.getMod(module.modId()).getVersion());

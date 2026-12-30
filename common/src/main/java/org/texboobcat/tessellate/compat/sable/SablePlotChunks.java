@@ -108,6 +108,23 @@ final class SablePlotChunks implements WorkerChunkResolver {
         }
     }
 
+    /**
+     * Whether the chunk is in a sub-level plot, whose contents players see from around the
+     * sub-level.
+     */
+    boolean isPlot(Level level, int chunkX, int chunkZ) {
+        try {
+            Object container = this.getContainer.invokeExact(level);
+            return container != null
+                && (boolean) this.inBounds.invokeExact(container, chunkX, chunkZ);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable e) {
+            LOGGER.debug("tessellate: Sable plot lookup failed", e);
+            return true;
+        }
+    }
+
     private boolean isAroundTickingEntity(ServerLevel level, int chunkX, int chunkZ)
             throws Throwable {
         Entity entity = MissingChunks.ticking();

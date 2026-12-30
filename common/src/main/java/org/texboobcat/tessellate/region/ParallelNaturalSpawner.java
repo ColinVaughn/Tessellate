@@ -5,7 +5,6 @@ import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
@@ -14,7 +13,6 @@ import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
-import org.texboobcat.tessellate.PlatformHooks;
 import org.texboobcat.tessellate.CompatibilityReporter;
 
 import javax.annotation.Nullable;
@@ -34,6 +32,69 @@ public final class ParallelNaturalSpawner {
     }
 
     private record PlayerSnapshot(double x, double z) {
+    }
+
+    public static final class Players {
+        private final List<PlayerSnapshot> players;
+
+        public Players(ServerLevel level) {
+            this.players = level.players().stream()
+                .filter(player -> !player.isSpectator())
+                .map(player -> new PlayerSnapshot(player.getX(), player.getZ()))
+                .toList();
+        }
+
+        public Tally newTally() {
+            return new Tally(this);
+        }
+
+        private int[] near(ChunkPos chunk) {
+            if (this.players.isEmpty()) {
+                return NO_PLAYERS;
+            }
+            double centerX = chunk.getMinBlockX() + 8.0;
+            double centerZ = chunk.getMinBlockZ() + 8.0;
+            int[] scratch = new int[this.players.size()];
+            int count = 0;
+            for (int i = 0; i < this.players.size(); i++) {
+                PlayerSnapshot player = this.players.get(i);
+                double dx = centerX - player.x();
+                double dz = centerZ - player.z();
+                if (dx * dx + dz * dz < 16384.0) {
+                    scratch[count++] = i;
+                }
+            }
+            return java.util.Arrays.copyOf(scratch, count);
+        }
+    }
+
+    /** What a part of the counted entities adds to the caps. Not thread-safe. */
+    public static final class Tally {
+        private final Players players;
+        private final int[][] local;
+        private final List<Charge> charges = new ArrayList<>();
+        // Mobs cluster, so most share a chunk; vanilla's LocalMobCapCalculator caches the same.
+        private final Long2ObjectOpenHashMap<int[]> nearbyByChunk = new Long2ObjectOpenHashMap<>();
+
+        private Tally(Players players) {
+            this.players = players;
+            this.local = new int[players.players.size()][MobCategory.values().length];
+        }
+
+        void add(EntityType<?> type, BlockPos pos, MobCategory category, boolean isMob,
+                 LevelChunk chunk) {
+            MobSpawnSettings.MobSpawnCost cost = State.cost(type, pos, chunk);
+            if (cost != null && cost.charge() != 0.0) {
+                this.charges.add(new Charge(pos.immutable(), cost.charge()));
+            }
+            if (isMob) {
+                int[] nearby = this.nearbyByChunk.computeIfAbsent(ChunkPos.asLong(pos),
+                    key -> this.players.near(new ChunkPos(key)));
+                for (int player : nearby) {
+                    this.local[player][category.ordinal()]++;
+                }
+            }
+        }
     }
 
     private static final class Charge {
@@ -94,29 +155,27 @@ public final class ParallelNaturalSpawner {
 
     public static final class State {
         private final LongFunction<LevelChunk> chunks;
-        private final List<PlayerSnapshot> players;
+        private final Players players;
         private final List<Charge> charges = new ArrayList<>();
         private final NaturalSpawnReservations caps;
         private final int[] globalLimits;
         private final int[] localLimits;
         private final int[] globalCeilings;
 
-        public State(ServerLevel level, int spawnableChunkCount,
-                     Object2IntMap<MobCategory> globalCounts, Iterable<Entity> entities,
-                     LongFunction<LevelChunk> chunks) {
+        public State(int spawnableChunkCount, Object2IntMap<MobCategory> globalCounts,
+                     Players players, MobCensus census, LongFunction<LevelChunk> chunks) {
             this.chunks = chunks;
-            this.players = level.players().stream()
-                .filter(player -> !player.isSpectator())
-                .map(player -> new PlayerSnapshot(player.getX(), player.getZ()))
-                .toList();
+            this.players = players;
 
             MobCategory[] categories = MobCategory.values();
             int[] initialGlobal = new int[categories.length];
             this.globalLimits = new int[categories.length];
             this.localLimits = new int[categories.length];
-            int[][] initialLocal = new int[this.players.size()][categories.length];
+            int[][] initialLocal = new int[players.players.size()][categories.length];
             initializeLimits(categories, globalCounts, spawnableChunkCount, initialGlobal);
-            collectEntitySnapshots(entities, initialLocal);
+            for (Tally tally : census.tallies()) {
+                add(tally, initialLocal);
+            }
             this.globalCeilings = ceilings(initialGlobal, this.globalLimits);
             this.caps = new NaturalSpawnReservations(initialGlobal, this.globalLimits,
                 initialLocal, this.localLimits);
@@ -136,50 +195,14 @@ public final class ParallelNaturalSpawner {
             }
         }
 
-        private void collectEntitySnapshots(Iterable<Entity> entities, int[][] initialLocal) {
-            // Mobs cluster, so most share a chunk; vanilla's LocalMobCapCalculator caches the same.
-            Long2ObjectOpenHashMap<int[]> nearbyByChunk = new Long2ObjectOpenHashMap<>();
-            for (Entity entity : entities) {
-                addEntitySnapshot(entity, initialLocal, nearbyByChunk);
-            }
-        }
-
-        private void addEntitySnapshot(Entity entity, int[][] initialLocal,
-                                       Long2ObjectOpenHashMap<int[]> nearbyByChunk) {
-            if (isPersistentMob(entity)) {
-                return;
-            }
-            MobCategory category = PlatformHooks.getClassification(entity, true);
-            if (category == MobCategory.MISC) {
-                return;
-            }
-            BlockPos pos = entity.blockPosition();
-            LevelChunk chunk = this.chunks.apply(ChunkPos.asLong(pos));
-            if (chunk == null) {
-                return;
-            }
-            addCharge(entity, pos, chunk);
-            if (entity instanceof Mob) {
-                int[] nearby = nearbyByChunk.computeIfAbsent(ChunkPos.asLong(pos),
-                    key -> playersNear(new ChunkPos(key)));
-                for (int player : nearby) {
-                    initialLocal[player][category.ordinal()]++;
+        private void add(Tally tally, int[][] initialLocal) {
+            this.charges.addAll(tally.charges);
+            for (int player = 0; player < initialLocal.length; player++) {
+                for (int category = 0; category < initialLocal[player].length; category++) {
+                    initialLocal[player][category] += tally.local[player][category];
                 }
             }
         }
-
-        private static boolean isPersistentMob(Entity entity) {
-            return entity instanceof Mob mob
-                && (mob.isPersistenceRequired() || mob.requiresCustomPersistence());
-        }
-
-        private void addCharge(Entity entity, BlockPos pos, LevelChunk chunk) {
-            MobSpawnSettings.MobSpawnCost cost = cost(entity.getType(), pos, chunk);
-            if (cost != null && cost.charge() != 0.0) {
-                this.charges.add(new Charge(pos.immutable(), cost.charge()));
-            }
-        }
-
 
         private static int[] ceilings(int[] initial, int[] limits) {
             int[] ceilings = new int[initial.length];
@@ -264,22 +287,7 @@ public final class ParallelNaturalSpawner {
         }
 
         private int[] playersNear(ChunkPos chunk) {
-            if (this.players.isEmpty()) {
-                return NO_PLAYERS;
-            }
-            double centerX = chunk.getMinBlockX() + 8.0;
-            double centerZ = chunk.getMinBlockZ() + 8.0;
-            int[] scratch = new int[this.players.size()];
-            int count = 0;
-            for (int i = 0; i < this.players.size(); i++) {
-                PlayerSnapshot player = this.players.get(i);
-                double dx = centerX - player.x();
-                double dz = centerZ - player.z();
-                if (dx * dx + dz * dz < 16384.0) {
-                    scratch[count++] = i;
-                }
-            }
-            return java.util.Arrays.copyOf(scratch, count);
+            return this.players.near(chunk);
         }
 
         @Nullable

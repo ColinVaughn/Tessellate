@@ -277,7 +277,7 @@ Running your own report service and managing rules are covered in
 ### Commands
 
 - `/tessellate regions`: the region map, each region's cost and tick rate, and the execution mode.
-- `/tessellate phases`: work per boundary on workers and the main thread, time, overlap, lock waits,
+- `/tessellate phases`: work per boundary on workers and the main thread, time, overlap, time waited for regions,
   failures and queue depth.
 - `/tessellate violations`: thread-ownership violations recorded so far. Normally empty.
 - `/tessellate visualize`: shows region borders in the world. `T#` is the worker that last ran the
@@ -301,7 +301,7 @@ With these, entity queries returned the same results with sharded storage on and
 queries), and block entities and scheduled ticks ran with no ownership violations or fallbacks.
 
 When Lithium is installed, Tessellate turns off Lithium's `alloc.chunk_random`,
-`entity.inactive_navigations` and `entity.block_caching` mixins through Lithium's mod override
+`entity.inactive_navigations` and `experimental.entity.block_caching` mixins through Lithium's mod override
 metadata, because they keep state that region threads would share. Tessellate's per-thread random
 state and its own path-type cache cover the first two; with the third off, entities use Lithium's
 regular collision path. Tessellate also serializes Lithium's world-border listener registration,
@@ -310,9 +310,11 @@ which region block entities can call at the same time.
 Some mods are patched from Tessellate's side when there is no upstream fix. Sable 1.0.4 to 2.0.7, on
 Fabric and NeoForge, is patched as its classes load, so that its sub-levels can tick in parallel, and
 Create 6.0.10 on NeoForge, so that its machines and networks can.
-Jade, Lithostitched, Simple Voice Chat, Hunger Strike, FastSuite and Quark have small mixin fixes for the
-releases they were checked against.
-`/tessellate compat` lists each patch and whether it applied. See
+Jade, Lithostitched, Simple Voice Chat, Hunger Strike, FastSuite, Quark, Lithium, Immersive Engineering,
+Applied Energistics 2, Ender IO, Modonomicon, Mowzie's Mobs, Ars Nouveau, Iron's Spells 'n
+Spellbooks, Curios, Create Aeronautics, Modern Industrialization and Immersive Portals have small mixin fixes for the releases they were checked against.
+`/tessellate compat` lists each patch and whether it applied. Collections that Naturalist and
+ServerCore add to Minecraft's classes are replaced as well. See
 [docs/compat-patches.md](docs/compat-patches.md).
 
 ### For mod authors

@@ -278,11 +278,10 @@ public final class TessellateCommand {
             active++;
             lines.add(String.format(
                 "%s: worker %d/%.3f ms, main %d/%.3f ms, peak %d, active %d, "
-                    + "wait %.3f ms, failures %d",
+                    + "failures %d",
                 phase.phase().label(), phase.workerCalls(), phase.workerNanos() / 1_000_000.0,
                 phase.mainCalls(), phase.mainNanos() / 1_000_000.0,
-                phase.maxConcurrent(), phase.active(), phase.waitNanos() / 1_000_000.0,
-                phase.failures()));
+                phase.maxConcurrent(), phase.active(), phase.failures()));
         }
         return active;
     }

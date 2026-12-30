@@ -12,6 +12,9 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
@@ -21,10 +24,12 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BellBlockEntity;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.crafting.CompoundIngredient;
 import net.neoforged.neoforge.common.crafting.DataComponentIngredient;
 import net.neoforged.neoforge.common.crafting.DifferenceIngredient;
+import net.neoforged.neoforge.entity.PartEntity;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -32,14 +37,22 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import org.texboobcat.tessellate.PlatformHooks;
 import org.texboobcat.tessellate.compat.fastsuite.RecipeIndex;
 import org.texboobcat.tessellate.gametest.CarriedEntityGameTestCases;
+import org.texboobcat.tessellate.gametest.EntityLookupGameTestCases;
 import org.texboobcat.tessellate.gametest.EntityMoveGameTestCases;
+import org.texboobcat.tessellate.gametest.EntityTrackingGameTestCases;
+import org.texboobcat.tessellate.gametest.LongSearchGameTestCases;
+import org.texboobcat.tessellate.gametest.LevelScanGameTestCases;
 import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
 import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
 import org.texboobcat.tessellate.gametest.PoiGameTestCases;
 import org.texboobcat.tessellate.gametest.RecipeGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
+import org.texboobcat.tessellate.gametest.SharedReadGameTestCases;
 import org.texboobcat.tessellate.gametest.SlowRegionGameTestCases;
+import org.texboobcat.tessellate.region.PartMap;
 
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -133,6 +146,96 @@ public final class RegionalChunkGameTests {
                     event.setCanceled(true);
                 }
             }));
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "entityLookup")
+    public static void noEntityHasANullUuid(GameTestHelper helper) {
+        EntityLookupGameTestCases.noEntityHasANullUuid(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "entityTracking")
+    public static void aPlayerSeesWhatIsAroundIt(GameTestHelper helper) {
+        EntityTrackingGameTestCases.aPlayerSeesWhatIsAroundIt(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "entityTrackingIndex")
+    public static void theIndexFollowsEntities(GameTestHelper helper) {
+        EntityTrackingGameTestCases.theIndexFollowsEntities(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    // Test server ticks take about a millisecond, so allow many of them for a chunk to load.
+    @GameTest(template = "bastion/blocks/air", batch = "tickingChunkSet", timeoutTicks = 20_000)
+    public static void theSetHasEveryChunkThatTicks(GameTestHelper helper) {
+        LevelScanGameTestCases.theSetHasEveryChunkThatTicks(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "mobCensus")
+    public static void severalThreadsCountTheMobsLikeVanilla(GameTestHelper helper) {
+        LevelScanGameTestCases.severalThreadsCountTheMobsLikeVanilla(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "longSearches")
+    public static void aRayOutOfTheWorldEndsSoon(GameTestHelper helper) {
+        LongSearchGameTestCases.aRayOutOfTheWorldEndsSoon(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "longSearches")
+    public static void aTallSearchFindsEachSectionOnce(GameTestHelper helper) {
+        LongSearchGameTestCases.aTallSearchFindsEachSectionOnce(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "longSearches")
+    public static void aSearchFindsPartsThatMoved(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        EnderDragon dragon = EntityType.ENDER_DRAGON.create(level);
+        dragon.setNoAi(true);
+        dragon.setPos(helper.absoluteVec(new Vec3(0.0, 60.0, 0.0)));
+        level.addFreshEntity(dragon);
+        try {
+            for (int step = 0; step < 6; step++) {
+                for (PartEntity<?> part : dragon.getParts()) {
+                    part.setPos(part.position().add(step * 23.0, 0.0, step * -9.0));
+                    if (Collections.frequency(level.getEntities((Entity) null,
+                            part.getBoundingBox()), part) != 1
+                        || Collections.frequency(level.getEntitiesOfClass(Entity.class,
+                            part.getBoundingBox()), part) != 1) {
+                        helper.fail("a part was not found once at " + part.position());
+                    }
+                }
+            }
+            PartEntity<?> part = dragon.getParts()[0];
+            Collection<?> near = PartMap.near(level.getPartEntities(),
+                part.getBoundingBox().move(5000.0, 0.0, 0.0));
+            if (!near.isEmpty()) {
+                helper.fail("a search far away looks at " + near);
+            }
+        } finally {
+            dragon.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "sharedReads")
+    public static void loadedEntitiesStayLoaded(GameTestHelper helper) {
+        SharedReadGameTestCases.loadedEntitiesStayLoaded(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "sharedReads")
+    public static void tickingEntitiesStayListed(GameTestHelper helper) {
+        SharedReadGameTestCases.tickingEntitiesStayListed(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "sharedReads")
+    public static void trackingPlayersStayListed(GameTestHelper helper) {
+        SharedReadGameTestCases.trackingPlayersStayListed(helper);
+    }
+
+    @GameTest(template = "bastion/blocks/air", batch = "sharedReads")
+    public static void pendingChunksStayPending(GameTestHelper helper) {
+        SharedReadGameTestCases.pendingChunksStayPending(helper);
     }
 
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 200, batch = "poi")

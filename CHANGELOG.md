@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.4.3] - 2026-12-30
+
+### Fixes
+- Fixed the server freezing with Lithium when hoppers run in several regions.
+- Fixed game events sometimes missing sculk sensors and other listeners with Lithium.
+- Fixed a crash when a mod looks up an entity without a UUID, such as with Ars Nouveau familiars.
+- NeoForge: fixed Immersive Engineering conveyors sometimes moving an entity twice in a tick, or crashing.
+- NeoForge: fixed crashes with Ars Nouveau when familiars are summoned or removed while other regions run.
+- Fixed crashes with Naturalist when large animals load or unload while other regions run.
+- NeoForge: fixed crashes with Iron's Spells 'n Spellbooks when spells are used in several regions at once.
+- Fixed mobs sometimes taking wrong paths through chunks that have just loaded.
+- Fixed rare crashes and block entities skipping ticks when chunks load or unload, or players join or leave,
+  while regions run.
+- NeoForge: fixed Create rotation networks not being protected between regions when Create Aeronautics is
+  installed.
+- NeoForge: fixed a crash with Curios when endermen look at players in several regions.
+- NeoForge: fixed a crash with Create Aeronautics when plungers are launched or removed in several regions.
+- NeoForge: fixed crashes with Create Aeronautics when hot air balloons, borehead bearings, redstone magnets,
+  docking connectors, ropes, lodestone compasses or levitite blend are used in several regions, and when
+  two regions assemble a contraption at once.
+- NeoForge: fixed Create Aeronautics propellers in different regions pushing entities the wrong way, and hot
+  air balloons in different regions lifting at the wrong point.
+- NeoForge: fixed crashes, broken wire networks and wrong energy amounts with Immersive Engineering when
+  wires, connectors, breakers, lamps, radio towers, fluid pipes or metal presses are used in several regions.
+- NeoForge: fixed crashes with Applied Energistics 2, Ender IO and Modonomicon when several regions run, and
+  wrong energy amounts in ME networks.
+- NeoForge: fixed Modern Industrialization multiblock machines crashing or forcing serial ticking when they
+  run in several regions, and not noticing when one of their blocks was changed.
+- NeoForge: fixed Immersive Portals logging an error for every packet an entity sends from a region.
+- NeoForge: much faster entity searches in worlds with many dragons or other mobs that have several parts.
+- Much higher TPS with many players spread out over a world with many entities.
+- Fixed the server freezing when another mod makes a mob or projectile extremely fast, such as Iron's Spells
+  daggers near an Aether whirlwind.
+- NeoForge: fixed lag spikes with Mowzie's Mobs when an Elokosa looks for a place to leap to.
+- Fixed a memory leak with ServerCore: every chunk that ever changed stayed in memory.
+- Fixed false "did not inject" errors in the log with Simple Voice Chat.
+- `/tessellate phases` now shows how long the server waits for regions, as `region-waits`. The old `wait`
+  value was always 0.
+
 ## [1.4.2] - 2026-12-27
 
 ### Fixes

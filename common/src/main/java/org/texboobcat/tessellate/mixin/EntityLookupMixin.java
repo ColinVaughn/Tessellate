@@ -12,14 +12,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.ConcurrentInt2ObjectMap;
+import org.texboobcat.tessellate.region.ConcurrentObject2ObjectMap;
 
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 // The id and UUID indexes are level-wide, and region workers write them for mob deaths, item spawns
 // and fired arrows. chunkVisibility stays as it is: only chunk status changes write it, on the main
-// thread and never while regions run.
+// thread and never while regions run. Mods look up null UUIDs, which vanilla never finds.
 @Mixin(EntityLookup.class)
 public abstract class EntityLookupMixin<T extends EntityAccess> {
 
@@ -42,7 +42,7 @@ public abstract class EntityLookupMixin<T extends EntityAccess> {
             return;
         }
         this.byId = new ConcurrentInt2ObjectMap<>();
-        this.byUuid = new ConcurrentHashMap<>();
+        this.byUuid = new ConcurrentObject2ObjectMap<>();
         TESSELLATE_LOGGER.info("tessellate: entity id/uuid indexes made concurrent");
     }
 }

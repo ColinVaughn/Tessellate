@@ -4,6 +4,7 @@ import org.texboobcat.tessellate.api.TessellateApi;
 import org.texboobcat.tessellate.compat.patch.RuntimeHooks;
 import org.texboobcat.tessellate.region.CarriedEntities;
 import org.texboobcat.tessellate.region.RegionLinks;
+import org.texboobcat.tessellate.region.TrackedEntityMap;
 
 /**
  * Runtime half of the Sable compatibility; the bytecode half is {@link SablePatches}. Holds the
@@ -22,11 +23,15 @@ public final class SableCompat {
     }
 
     public static void init(String version) {
+        // Treat every chunk as far until the sub-level chunks are known.
+        TrackedEntityMap.setFarChunks((level, chunkX, chunkZ) -> true);
         RuntimeHooks.install(new SableModule(), version);
     }
 
     static String installPlotResolver() throws ReflectiveOperationException {
-        TessellateApi.registerWorkerChunkResolver(SablePlotChunks.create());
+        SablePlotChunks plots = SablePlotChunks.create();
+        TessellateApi.registerWorkerChunkResolver(plots);
+        TrackedEntityMap.setFarChunks(plots::isPlot);
         return "plot chunks readable from region workers";
     }
 

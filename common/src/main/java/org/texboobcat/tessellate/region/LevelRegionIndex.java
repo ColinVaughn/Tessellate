@@ -51,7 +51,11 @@ public final class LevelRegionIndex implements RegionizerListener {
     // Methods added to ServerChunkCache by ServerChunkCacheMixin.
     public interface RegionalChunkAccess {
         void tessellate$prepareRegionalChunks(LevelRegionIndex index);
+        /** Vanilla's mob count, split into this many parts. For tests. */
+        net.minecraft.world.level.NaturalSpawner.SpawnState tessellate$countMobs(int parts);
         RegionalChunkWork tessellate$regionalChunkWork();
+        /** False once a chunk started to tick without being reported. */
+        boolean tessellate$chunksAnnounceTicking();
         @Nullable ChunkAccess tessellate$getChunkForWorker(int x, int z, ChunkStatus status,
                                                            boolean load);
         /** Marks the chunk, also if it is in memory only until it is unloaded. */
