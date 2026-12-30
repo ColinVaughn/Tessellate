@@ -5,12 +5,14 @@ import it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet;
 import it.unimi.dsi.fastutil.doubles.DoubleSet;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -27,7 +29,8 @@ import java.util.function.LongConsumer;
  * The blocks in the way of an entity that moves very far within a tick, such as on a moving
  * structure that was thrown away. Vanilla checks every block of the box around the whole move, and
  * looks up a chunk that is not loaded for each block of it. That can take minutes. These find the
- * same blocks in less time.
+ * same blocks in less time. {@link #endingOutsideWorld} is for very fast projectiles that leave the
+ * world upwards or downwards.
  */
 public final class LongMoves {
 
@@ -101,6 +104,23 @@ public final class LongMoves {
             (in, chunk) -> in.getChunkForCollisions(chunk.getX(), chunk.getZ()) == null
                 ? Boolean.TRUE : null,
             in -> Boolean.FALSE);
+    }
+
+    /**
+     * Wraps a ray's block test to end the ray as a miss once it leaves the heights any world can
+     * have.
+     */
+    public static <T, C> BiFunction<C, BlockPos, T> endingOutsideWorld(
+            Vec3 from, Vec3 to, BiFunction<C, BlockPos, T> test, Function<C, T> miss) {
+        if (to.y > DimensionType.MAX_Y + 1.0 && to.y > from.y) {
+            return (context, pos) -> pos.getY() > DimensionType.MAX_Y
+                ? miss.apply(context) : test.apply(context, pos);
+        }
+        if (to.y < DimensionType.MIN_Y && to.y < from.y) {
+            return (context, pos) -> pos.getY() < DimensionType.MIN_Y
+                ? miss.apply(context) : test.apply(context, pos);
+        }
+        return test;
     }
 
     /** The shapes that {@code search} finds in the box, some of them twice. */

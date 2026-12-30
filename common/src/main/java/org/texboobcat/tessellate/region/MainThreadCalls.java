@@ -6,6 +6,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import org.texboobcat.tessellate.api.TessellateApi;
 import org.texboobcat.tessellate.compat.WorkerBatch;
 
 import javax.annotation.Nullable;
@@ -241,6 +242,55 @@ public final class MainThreadCalls {
                 request.failure);
         }
         return done ? (T) request.result : null;
+    }
+
+    /**
+     * Runs the call on the main thread and waits for its result. It runs right here if this is not
+     * a worker, or if the worker cannot wait. The caller must hold no lock that the call could
+     * need, except through {@link RegionPause}: once the call has begun, the worker waits until it
+     * ends.
+     */
+    public static <T> T onMainThread(Supplier<T> call) {
+        return onMainThread(call, call);
+    }
+
+    /**
+     * As {@link #onMainThread(Supplier)}, but runs {@code otherwise} on a worker that cannot wait.
+     */
+    public static <T> T onMainThread(Supplier<T> call, Supplier<T> otherwise) {
+        if (!RegionWorkers.isWorkerThread()) {
+            return call.get();
+        }
+        AtomicReference<T> answer = ask(() ->
+            commit() ? new AtomicReference<>(call.get()) : null);
+        return answer == null ? otherwise.get() : answer.get();
+    }
+
+    /**
+     * As {@link #onMainThread(Supplier)}, for a change that only the main thread may make. If the
+     * worker cannot wait, the change runs after the region's tick.
+     */
+    public static void changeOnMainThread(Runnable change) {
+        onMainThread(() -> {
+            change.run();
+            return null;
+        }, () -> {
+            TessellateApi.executeOnMainThread(change);
+            return null;
+        });
+    }
+
+    /**
+     * Runs a change during which the main thread answers no worker calls, even while waiting for a
+     * region, as they could change the same state. Other threads just run it.
+     */
+    public static <T> T undisturbed(Supplier<T> change) {
+        boolean held = hold();
+        try {
+            return change.get();
+        } finally {
+            release(held);
+        }
     }
 
     private static boolean mayWait(@Nullable RegionGate gate, @Nullable RegionWorkers.Batch batch) {

@@ -141,6 +141,8 @@ public final class CreatePatches {
     private static final Sym HOOK_CACHED_FIRST = symbol("hookCachedFirst");
     private static final Sym HOOK_HAS_NETWORK = symbol("hookHasNetwork");
     private static final Sym HOOK_NO_BLOCK_ENTITY = symbol("hookNoBlockEntity");
+    private static final Sym HOOK_NO_BLOCK_ENTITY_OF_NETWORK =
+        symbol("hookNoBlockEntityOfNetwork");
     private static final Sym HOOK_PRESENT = symbol("hookPresent");
     private static final Sym HOOK_OR_ZERO = symbol("hookOrZero");
     private static final Sym HOOK_INIT_NETWORK = symbol("hookInitNetwork");
@@ -547,21 +549,29 @@ public final class CreatePatches {
 
     // level.getBlockEntity(pos) != member becomes present(member) != member.
     private static void trustRemovedMembers(ClassNode node, PatchContext context) {
+        MemberRef lookup = context.resolve(LEVEL_GET_BLOCK_ENTITY);
+        // A redirect of the lookup, such as Create Aeronautics', takes the level as an argument.
+        String redirected = "(L" + lookup.owner() + ";" + lookup.desc().substring(1);
         MemberRef none = context.resolve(HOOK_NO_BLOCK_ENTITY);
+        MemberRef noneOfNetwork = context.resolve(HOOK_NO_BLOCK_ENTITY_OF_NETWORK);
         MemberRef present = context.resolve(HOOK_PRESENT);
         for (String name : List.of("calculateCapacity", "calculateStress")) {
             MethodInsnNode call = onlyCall(node, context, name,
-                context.resolve(LEVEL_GET_BLOCK_ENTITY)::matches);
+                insn -> lookup.matches(insn) || insn instanceof MethodInsnNode method
+                    && method.getOpcode() != Opcodes.INVOKESTATIC && method.owner.equals(node.name)
+                    && method.desc.equals(redirected));
             if (call == null) {
                 return;
             }
             if (!(call.getNext() instanceof VarInsnNode member)
-                || member.getOpcode() != Opcodes.ALOAD) {
+                || member.getOpcode() != Opcodes.ALOAD
+                || member.getNext().getOpcode() != Opcodes.IF_ACMPEQ
+                    && member.getNext().getOpcode() != Opcodes.IF_ACMPNE) {
                 context.fail(name + " does not compare the block entity with a member");
                 return;
             }
             context.stage(() -> {
-                CallEdit.retarget(node, call, none);
+                CallEdit.retarget(node, call, lookup.matches(call) ? none : noneOfNetwork);
                 find(node, name).instructions.insert(call, code(new InsnNode(Opcodes.POP),
                     new VarInsnNode(Opcodes.ALOAD, member.var), present.toInsn()));
             });

@@ -112,8 +112,8 @@ The mixin check covers what a release can break:
 - handler arguments and return types fit;
 - each implicit `@Local` matches exactly one local at the injection point.
 
-It models only the features the compat mixins use: `@Inject` and `@WrapOperation`; `@At` `HEAD`,
-`TAIL`, `RETURN` and `INVOKE`; `@Local`, `@Coerce`, `@Shadow`, `@Final` and `@Mutable`. A mixin
+It models only the features the compat mixins use: `@Inject`, `@WrapOperation` and `@WrapMethod`; `@At` `HEAD`,
+`TAIL`, `RETURN`, `INVOKE` and, for reads of static fields, `FIELD`; `@Local`, `@Coerce`, `@Shadow`, `@Final` and `@Mutable`. A mixin
 that uses anything else fails the audit until `MixinAudit` learns it.
 
 Types are looked up in the release's own classes, Minecraft's and the JDK's, without loading
@@ -588,7 +588,7 @@ Three rules cover all of them:
 | Patch id | Change |
 | --- | --- |
 | `create.torque-propagator.shared-networks` | Kinetic blocks in every region join and leave networks in one map per level. Two that ask for a new network at once get the same one. |
-| `create.kinetic-network.shared-members` | A long shaft of which only the ends are loaded is one network in two regions. Its totals change under a lock, and each region tells its own blocks about them. A block that joins as the last one of another region leaves keeps the network. |
+| `create.kinetic-network.shared-members` | A long shaft of which only the ends are loaded is one network in two regions. Its totals change under a lock, and each region tells its own blocks about them. A block that joins as the last one of another region leaves keeps the network. Create Aeronautics redirects two calls that this changes; both work together. |
 | `create.windmill.sails-once` | The totals of a network can ask for the speed of a windmill in another region that comes apart at that moment. |
 | `create.link-handler.shared-networks` | Redstone links of one frequency form a network across regions. Adding, removing and updating one takes a lock, and a link that reads a network without it sees no change half made. |
 | `create.link-block-entity.late-signals` | A strength that another region sets while a redstone link tells its neighbours the last one is told next tick, and not forgotten. |
@@ -659,8 +659,9 @@ What this changes for players:
 
 Plain [compat mixins](#mixin-or-classpatch), not `ClassPatch`es: each is a self-contained injection
 and none is in a `CompatModule`. Ids are `<mod>.<class name>`. Their `@At` targets name no Minecraft
-members; Minecraft types in handlers and `@Shadow`s are remapped with the jar. `compatAudit` checks
-each one against every release in its range, for every loader the mod ships for: 151 releases in
+members, except in `ChunkEventListenersMixin`, whose mod is only for NeoForge; Minecraft types in
+handlers and `@Shadow`s are remapped with the jar. `compatAudit` checks
+each one against every release in its range, for every loader the mod ships for: 372 releases in
 all. In-game testing has been on NeoForge, and not of every release.
 
 | Mod | Release | Mixins | Change |
@@ -671,9 +672,39 @@ all. In-game testing has been on NeoForge, and not of every release.
 | Hunger Strike | 9.0.0 | `ExtendedPlayerMixin` | The static `startHungerMap`, written by every player tick, becomes a `ConcurrentHashMap`. Server player ticks run on the main thread, so this is defensive there; in singleplayer the client thread writes the same map. |
 | FastSuite | 6.0.7 | `CachedRecipeListMixin`, `AuxRecipeManagerMixin` | A region thread looks recipes up in an index instead of waiting for FastSuite's thread pool. See [FastSuite](#fastsuite). |
 | Quark | 4.1-473 to 4.1-491 | `QuarkFeedingTroughMixin` | The animals that use a feeding trough, and the fake players that hold its food, are in static collections. Both become concurrent, and a fake player goes to one animal only. An animal checks its own trough instead of every animal's, and clears up after animals that were removed. |
+| Lithium | 0.14.0 to 0.15.4 | `LithiumInternerMixin`, `GameEventDispatcherStorageMixin` | The set of entity trackers that all hoppers of a level share gets a lock; without one, a region could search it forever. The map of game event listeners by chunk (from 0.14.5) can be read while the main thread or another region changes it. |
+| Immersive Engineering | 12.0.0 to 12.4.2 | `ConveyorHandlerMixin` | The entities that conveyors have moved in the current tick are kept per thread. All regions shared one set, and emptied it for each other. |
+| | | `GlobalWireNetworkMixin`, `LocalWireNetworkMixin`, `RedstoneNetworkHandlerMixin`, `WireCollisionDataMixin`, `WireDamageHandlerMixin` | The wires of a level are one network, whichever regions they cross. A region that changes it, such as with a redstone breaker, has the main thread do that and waits. Regions can read it meanwhile. The main thread finishes a change, or moving the energy of a tick, before it does anything else that a region asks for. The network of each level is looked up by level: the mod keeps only the last one, and two levels could get each other's. |
+| | | `EnergyConnectorBlockEntityMixin`, `ConnectorEnergyStorageMixin` | The main thread moves energy along the wires while machines in regions fill and empty the connectors. Every change of a connector's energy takes its lock. |
+| | | `ConnectorRedstoneBlockEntityMixin`, `ConnectorProbeBlockEntityMixin`, `RedstoneTimerBlockEntityMixin`, `RadioTowerLogicMixin`, `RadioTowerStateMixin` | A redstone signal that changes while a connector or a radio tower reads the signals is read again in the next tick, and not missed. |
+| | | `ElectricLanternBlockEntityMixin`, `FloodlightBlockEntityMixin` | A lamp's own use of energy and what the wires bring take a lock. |
+| | | `ConnectionMixin`, `ConnectionPointMixin` | What the wire network mixins need to know of a wire: where its ends are, and whether it was removed already when a region's change of it gets to the main thread. A region does not keep the network it found for a wire, which could be changing. |
+| | | `WirelessRedstoneHandlerMixin`, `WorldMapMixin`, `MetalPressPackingRecipesMixin`, `MetalPressPackingRecipeMixin`, `MetalPressRecipeMixin` | The radio towers of a level, what fluid pipes lead to, and what metal presses pack and unpack items to can be read while another region changes them. One region at a time sorts the recipes by mold. |
+| Applied Energistics 2 | 19.0.20-beta to 19.2.20 | `TickHandlerMixin`, `ManagedGridNodeMixin`, `GridConnectionMixin`, `TickManagerServiceMixin` | What a region queues for the next tick goes to the main thread first, which owns the queues. So does waking a machine up or putting it to sleep. A region that places, breaks, turns or colours a block of an ME network has the main thread change the network. |
+| | | `EnergyServiceMixin`, `StoredEnergyAmountMixin`, `MEChestBlockEntityMixin`, `QuartzFiberPartMixin` | Every step that goes through the energy storages of a network takes a lock, and so does every change of one storage. The main thread can hold it while it waits for a region, so a region that does not get it within 50 ms has the main thread do the step afterwards. An ME chest that gets energy changes its lights after that. Networks that share energy are connected, and a quartz fiber between them placed or removed, on the main thread. |
+| Ender IO | 8.1.0 to 8.2.15-beta | `ObeliskAreaManagerMixin`, `TravelTargetSavedDataMixin` | The obelisks near a chunk, which every mob that spawns looks up, get a lock. The map of travel anchors becomes a `ConcurrentHashMap`. |
+| Modonomicon | 1.111.2 to 1.124.1, NeoForge | `BookUnlockStateManagerMixin` | An advancement that a player makes in a region is noted on the main thread, which empties the sets of players to update. The Fabric releases give no version, so the mixin does not apply there. |
+| Mowzie's Mobs | 1.8 to 1.8.2 | `ElokosaLeapGoalMixin`, `WanderLeapGoalMixin` | An Elokosa that looks for a place to leap to searches for its leader once, and not twice for each side of each block near it. |
+| Ars Nouveau | 5.8.2 to 5.14.0 | `FamiliarEntityMixin` | The static set of familiars, which every hit and potion effect goes through, becomes concurrent. It still holds them weakly. A familiar is added again when it gets its owner, and in any tick in which it is missing, because a search in another region removes those without one. |
+| Iron's Spells 'n Spellbooks | 3.10.1 to 3.16.5 | `DamageSourcesMixin`, `GuidingBoltManagerMixin`, `CameraShakeManagerMixin`, `CameraShakeIdMixin` (from 3.14.8), `PortalManagerMixin`, `SummonManagerMixin` and `ImmolateEffectMixin` (from 3.14.4) | The mod keeps the entities that ignore their next knockback, guiding bolts, camera shakes, portals, summoned creatures and immolations once for the whole server. Those collections become concurrent ones. The packet with all camera shakes gets a copy of the list, which may change while a network thread writes it. The main thread removes portals, because that removes the other end too. It also tells a summoner that a creature died, with the summoner's region leased. An immolation's duration, which was in a static field between two calls, is kept per thread. |
+| Curios | 9.2.0 to 9.6.1 | `CuriosEventHandlerMixin` | What it remembers for a tick of who wears a mask against endermen can be read while an enderman in another region empties it. |
+| Create Aeronautics | 1.0.2 to 1.3.3 | `BalloonMapMixin`, `BalloonMixin`, `ServerBalloonMixin` (from 1.3.0) | The balloons of a level and the burners of a balloon can be read while other regions change them. The main thread leases a balloon's region before it ticks the balloon, and removes or merges only those it has ticked. The vector that all balloons calculate their lift in is per thread. |
+| | | `PropellerActorBehaviourMixin`, `BoreheadBearingBlockMixin`, `SimBlockMovementChecksMixin` | The static vectors of propellers, and the static lists of blocks that move along in an assembly, are per thread. |
+| | | `LevititeCrystallizerManagerMixin`, `LaunchedPlungerServerHandlerMixin`, `LodestoneTrackingMapMixin`, `MagnetMapMixin`, `ServerLevelRopeManagerMixin` | The levitite blend, plungers, lodestones, redstone magnets and ropes of a level can be read while other regions change them. `offroad:borehead_bearing`, `simulated:docking_connector` and `simulated:redstone_magnet` tick on the main thread through the `main_thread` tag. |
+| Modern Industrialization | 2.5.0 to 2.5.14 | `ChunkEventListenersMixin`, `ChunkPosMultiMapMixin` | A multiblock machine hears of its blocks that change in a region, not only on the main thread. The map of who listens to which chunk gets a lock. |
+| Immersive Portals | 6.0.3 to 6.0.7 | `PacketRedirectionMixin` | Its check for packets sent off the server thread, which logged an error with a stack trace for each, accepts region threads. |
 
-Jade and Simple Voice Chat inject into javac-named lambdas, so a release that renames them is
-recorded as failed. Simple Voice Chat's keepalive lambda is `$3` up to 2.6.26 and `$5` from 2.6.27;
+Naturalist 2.0.0 to 2.1.1 adds a set of mob parts to `Level` with a mixin of its own, and goes through it in every
+entity search. Another mixin cannot shadow that field, so there is no compat mixin for it: `LevelMixin`
+replaces the set through `compat/naturalist/MobParts` when a server level is made, if the field is there.
+
+ServerCore 1.5.4 to 1.5.19 adds a set of the chunks with changes to send to `ServerChunkCache`, in the same
+way. It empties the set in vanilla's `tickChunks`, which Tessellate replaces, so the set kept every changed
+chunk in memory. `ServerChunkCacheMixin` replaces it with `compat/servercore/PendingBroadcasts`, and removes a
+chunk when it sends the chunk's changes.
+
+Jade, Simple Voice Chat and Create Aeronautics (`LaunchedPlungerServerHandlerMixin`) have mixins into
+javac-named lambdas, so a release that renames them is recorded as failed. Simple Voice Chat's keepalive lambda is `$3` up to 2.6.26 and `$5` from 2.6.27;
 the mixin names both. Simple Voice Chat reports its version as `1.21.1-2.6.24`, so its mixins set
 `versionPrefix = "1.21.1-"`.
 

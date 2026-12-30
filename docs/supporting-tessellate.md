@@ -349,6 +349,8 @@ session and logs the suspected mod and frame. The reason code tells you what hap
 | `unknown_safety_check` | another ownership check failed | the logged frame names the call |
 
 Parallel natural spawning has its own fallback with the same codes; `/tessellate compat` shows both.
+It has one more, `incomplete_mob_count`: a mod changes how vanilla counts the mobs of a level
+(`NaturalSpawner.createState`), so mobs spawn on the main thread.
 
 ### Patches from Tessellate's side
 

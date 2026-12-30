@@ -6,25 +6,30 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
-import org.texboobcat.tessellate.region.ConcurrentInt2ObjectMap;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
 import org.texboobcat.tessellate.region.MainThreadCalls;
+import org.texboobcat.tessellate.region.TickingChunkSet;
+import org.texboobcat.tessellate.region.TrackedEntityMap;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 
 // Tells the regionizer about entity-ticking changes as they happen, because a full rescan every
@@ -32,7 +37,7 @@ import java.util.function.BooleanSupplier;
 // through onFullChunkStatusChange, on the main thread. A periodic rescan still checks for missed
 // ones.
 @Mixin(ChunkMap.class)
-public abstract class ChunkMapMixin {
+public abstract class ChunkMapMixin implements TrackedEntityMap.Access, TickingChunkSet.Access {
 
     @Shadow
     @Final
@@ -43,16 +48,59 @@ public abstract class ChunkMapMixin {
     @Mutable
     private Int2ObjectMap<?> entityMap;
 
+    @Unique
+    private TrackedEntityMap tessellate$tracked;
+
+    @Unique
+    private final TickingChunkSet tessellate$ticking = new TickingChunkSet();
+
+    @Override
+    public TickingChunkSet tessellate$tickingChunks() {
+        return this.tessellate$ticking;
+    }
+
     // Regions send the events of their entities through it; see TrackedEntityMixin.
     @Inject(method = "<init>", at = @At("RETURN"))
     private void tessellate$shareTrackedEntities(CallbackInfo ci) {
-        this.entityMap = new ConcurrentInt2ObjectMap<>();
+        this.tessellate$tracked = new TrackedEntityMap(this.level);
+        this.entityMap = this.tessellate$tracked;
+    }
+
+    @Override
+    public TrackedEntityMap tessellate$trackedEntities() {
+        return this.tessellate$tracked;
     }
 
     @Inject(method = "onFullChunkStatusChange", at = @At("HEAD"))
     private void tessellate$trackEntityTicking(ChunkPos chunkPos, FullChunkStatus status, CallbackInfo ci) {
         RegionTracker.onChunkStatusChange(
             this.level, chunkPos.toLong(), status.isOrAfter(FullChunkStatus.ENTITY_TICKING));
+        // C2ME's chunk loading calls this but not prepareTickingChunk.
+        if (status.isOrAfter(FullChunkStatus.BLOCK_TICKING)) {
+            this.tessellate$ticking.changed(chunkPos.toLong(), true);
+        } else if (!tessellate$usesTickingChunks()) {
+            // Without regional chunk ticking, nothing else removes it.
+            this.tessellate$ticking.changed(chunkPos.toLong(), false);
+        }
+    }
+
+    @Unique
+    private boolean tessellate$usesTickingChunks() {
+        LevelRegionIndex index = RegionTracker.index(this.level);
+        return index != null && index.usesFullRegionTick();
+    }
+
+    // Vanilla calls onFullChunkStatusChange too late: a chunk that is also about to tick entities
+    // is not reported until it does.
+    @Inject(method = "prepareTickingChunk", at = @At("RETURN"))
+    private void tessellate$noteTickingChunk(ChunkHolder holder,
+            CallbackInfoReturnable<CompletableFuture<ChunkResult<LevelChunk>>> cir) {
+        long pos = holder.getPos().toLong();
+        cir.getReturnValue().thenAccept(chunk -> {
+            if (chunk.isSuccess()) {
+                this.tessellate$ticking.changed(pos, true);
+            }
+        });
     }
 
     @WrapMethod(method = "processUnloads")

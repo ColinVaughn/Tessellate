@@ -11,8 +11,12 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.texboobcat.tessellate.compat.sable.SableBlockPhysics;
@@ -42,6 +46,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -64,6 +69,8 @@ class CompatAuditTest {
         "(?m)^\\s*version\\s*=\\s*[\"']([^\"']+)[\"']");
     // NeoForge reads this placeholder from the jar manifest's Implementation-Version.
     private static final String JAR_VERSION = "${file.jarVersion}";
+    private static final String KINETIC_NETWORK =
+        "com/simibubi/create/content/kinetics/KineticNetwork";
     private static final String ROW = "%-44s %-48s %s%s%s";
 
     /** A compat mixin as compiled, and as Tessellate's Fabric jar ships it. */
@@ -124,6 +131,20 @@ class CompatAuditTest {
             RedirectCalls.hierarchy = hierarchy::isSubtype;
 
             Map<ClassPatch, String> outcomes = audit(PatchRegistry.all(), mods, classes, hierarchy);
+            byte[] network = classes.get(KINETIC_NETWORK);
+            if (network != null) {
+                Map<String, byte[]> withAeronautics = new HashMap<>(classes);
+                withAeronautics.put(KINETIC_NETWORK, redirectLookups(network));
+                audit(PatchRegistry.all().stream().filter(patch ->
+                    patch.target().replace('.', '/').equals(KINETIC_NETWORK)).toList(), mods,
+                    withAeronautics, hierarchy).forEach((patch, outcome) -> {
+                        if (patch.versions().contains(mods.get(patch.modId()))
+                            && !"applied".equals(outcome)) {
+                            failures.add(release + " with Create Aeronautics: " + patch.id() + ": "
+                                + outcome);
+                        }
+                    });
+            }
             MixinAudit.Release jar = new MixinAudit.Release(classes, mixinPriorities);
             Map<AuditedMixin, List<String>> mixinOutcomes = new LinkedHashMap<>();
             for (AuditedMixin mixin : mixins) {
@@ -145,10 +166,12 @@ class CompatAuditTest {
                 failures.add(release + ": no patched mod found in the jar's metadata " + mods);
                 continue;
             }
-            String audited = auditedMod(fields[1], patched);
-            if (!fields[2].equals(mods.get(audited))) {
-                failures.add(release + ": the jar says " + audited + " " + mods.get(audited)
-                    + "; fix the version in compat-audit.txt or the release id");
+            Set<String> auditedMods = auditedMods(fields[1], patched);
+            for (String audited : auditedMods) {
+                if (!fields[2].equals(mods.get(audited))) {
+                    failures.add(release + ": the jar says " + audited + " " + mods.get(audited)
+                        + "; fix the version in compat-audit.txt or the release id");
+                }
             }
             for (Map.Entry<ClassPatch, String> entry : outcomes.entrySet()) {
                 ClassPatch patch = entry.getKey();
@@ -168,7 +191,7 @@ class CompatAuditTest {
                     failures.add(release + ": " + patch.id() + ": " + outcome);
                 }
             }
-            if ("sable".equals(audited)) {
+            if (auditedMods.contains("sable")) {
                 missingSableMembers(classes).forEach(
                     missing -> failures.add(release + ": SableBlockPhysics: " + missing));
             }
@@ -201,6 +224,51 @@ class CompatAuditTest {
             + String.join("\n  ", failures));
     }
 
+    // Mimics the class after Create Aeronautics' redirects: calls to a merged handler that takes
+    // the receiver as an argument.
+    private static byte[] redirectLookups(byte[] network) {
+        ClassNode node = readClass(network);
+        List<MethodNode> handlers = new ArrayList<>();
+        for (MethodNode method : node.methods) {
+            if (!method.name.equals("calculateCapacity") && !method.name.equals("calculateStress")) {
+                continue;
+            }
+            for (AbstractInsnNode insn : method.instructions.toArray()) {
+                if (!(insn instanceof MethodInsnNode call) || call.getNext() == null
+                    || call.getNext().getOpcode() != Opcodes.ALOAD
+                    || call.getNext().getNext().getOpcode() != Opcodes.IF_ACMPEQ) {
+                    continue;
+                }
+                String desc = "(L" + call.owner + ";" + call.desc.substring(1);
+                String name = "redirect$zza000$simulated$" + method.name;
+                MethodNode handler = new MethodNode(Opcodes.ACC_PUBLIC, name, desc, null, null);
+                handler.visitVarInsn(Opcodes.ALOAD, 1);
+                handler.visitVarInsn(Opcodes.ALOAD, 2);
+                handler.visitMethodInsn(call.getOpcode(), call.owner, call.name, call.desc, call.itf);
+                handler.visitInsn(Opcodes.ARETURN);
+                handler.visitMaxs(2, 3);
+                handlers.add(handler);
+                int pos = method.maxLocals++;
+                int level = method.maxLocals++;
+                InsnList before = new InsnList();
+                before.add(new VarInsnNode(Opcodes.ASTORE, pos));
+                before.add(new VarInsnNode(Opcodes.ASTORE, level));
+                before.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                before.add(new VarInsnNode(Opcodes.ALOAD, level));
+                before.add(new VarInsnNode(Opcodes.ALOAD, pos));
+                method.maxStack++;
+                method.instructions.insertBefore(call, before);
+                method.instructions.set(call, new MethodInsnNode(Opcodes.INVOKEVIRTUAL, node.name,
+                    name, desc, false));
+            }
+        }
+        assertEquals(2, handlers.size(), "lookups in " + node.name);
+        node.methods.addAll(handlers);
+        ClassWriter writer = new ClassWriter(0);
+        node.accept(writer);
+        return writer.toByteArray();
+    }
+
     // What Tessellate looks up by name at runtime and does without if it is missing.
     private static List<String> missingSableMembers(Map<String, byte[]> classes) {
         List<String> missing = new ArrayList<>();
@@ -225,11 +293,12 @@ class CompatAuditTest {
         return missing;
     }
 
-    // The mod a release line is about: the jar's one patched mod, whatever its Modrinth project is
+    // The mods a release line is about: the jar's one patched mod, whatever its Modrinth project is
     // called (a project slug need not be the mod id); with several, the one named like the project.
-    static String auditedMod(String project, Collection<String> patchedMods) {
+    // A bundle is named like none of its mods, and then each patched one has to be at the version.
+    static Set<String> auditedMods(String project, Collection<String> patchedMods) {
         Set<String> ids = new LinkedHashSet<>(patchedMods);
-        return ids.size() == 1 ? ids.iterator().next() : project;
+        return ids.size() == 1 || !ids.contains(project) ? ids : Set.of(project);
     }
 
     // Every mixin in the compat config, as compiled and as the Fabric jar ships it.
@@ -391,10 +460,12 @@ class CompatAuditTest {
                     || name.startsWith("META-INF/jarjar/"))) {
                     readModJar(bytes, classes, nested, mixinPriorities);
                 } else if ("fabric.mod.json".equals(name)) {
-                    JsonObject json = JsonParser.parseString(
-                        new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-                    own.putIfAbsent(json.get("id").getAsString(),
-                        json.get("version").getAsString());
+                    // NeoForge ports can still ship an empty one.
+                    if (JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
+                            instanceof JsonObject json && json.has("id") && json.has("version")) {
+                        own.putIfAbsent(json.get("id").getAsString(),
+                            json.get("version").getAsString());
+                    }
                 } else if ("META-INF/neoforge.mods.toml".equals(name)) {
                     readModsToml(new String(bytes, StandardCharsets.UTF_8), own);
                 } else if ("META-INF/MANIFEST.MF".equals(name)) {

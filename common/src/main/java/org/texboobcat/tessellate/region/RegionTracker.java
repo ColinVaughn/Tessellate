@@ -295,5 +295,6 @@ public final class RegionTracker {
         PhaseStats.reset();
         MainThreadBoundaries.reset();
         ParallelNaturalSpawner.reset();
+        LevelScans.reset();
     }
 }

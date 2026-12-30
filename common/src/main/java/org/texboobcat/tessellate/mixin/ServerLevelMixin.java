@@ -33,7 +33,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
 import org.texboobcat.tessellate.region.SharedPlayerList;
-import org.texboobcat.tessellate.region.ConcurrentInt2ObjectMap;
+import org.texboobcat.tessellate.region.PartMap;
 import org.texboobcat.tessellate.region.ConcurrentPathTypeCache;
 import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.RegionTracker;
@@ -106,7 +106,8 @@ public abstract class ServerLevelMixin {
         this.navigatingMobs = ConcurrentHashMap.newKeySet();
         // Mobs look for players, and NeoForge for parts of large entities, in every tick.
         this.players = new SharedPlayerList<>();
-        this.dragonParts = new ConcurrentInt2ObjectMap<>();
+        // NeoForge iterates it in every entity search.
+        this.dragonParts = new PartMap<>();
         if (Config.regionsEnabled) {
             ServerLevel self = (ServerLevel) (Object) this;
             this.blockTicks = new RegionalLevelTicks<>(

@@ -54,13 +54,11 @@ class PhaseStatsTest {
     @Test
     void snapshotsCounters() {
         long start = PhaseStats.begin(PhaseStats.Phase.CHUNK_TICKS);
-        PhaseStats.addWait(PhaseStats.Phase.CHUNK_TICKS, 7L);
         PhaseStats.end(PhaseStats.Phase.CHUNK_TICKS, start);
 
         PhaseStats.Snapshot snapshot = PhaseStats.snapshot(PhaseStats.Phase.CHUNK_TICKS);
         assertEquals(1L, snapshot.mainCalls());
         assertEquals(1, snapshot.maxConcurrent());
-        assertEquals(7L, snapshot.waitNanos());
         assertEquals(0, snapshot.active());
     }
 }

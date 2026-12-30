@@ -30,6 +30,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.PlatformHooks;
+import org.texboobcat.tessellate.compat.naturalist.MobParts;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.CompatibilityTicks;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
@@ -104,6 +105,13 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
         }
         this.tessellate$blockRandom = new ThreadLocalBlockRandom(this.randValue);
         tessellate$installThreadLocalNeighborUpdater();
+    }
+
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void tessellate$shareNaturalistParts(CallbackInfo ci) {
+        if ((Object) this instanceof ServerLevel) {
+            MobParts.install(this, Level.class);
+        }
     }
 
     @Override

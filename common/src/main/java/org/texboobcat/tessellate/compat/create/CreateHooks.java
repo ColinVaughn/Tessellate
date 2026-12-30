@@ -39,6 +39,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -339,11 +340,43 @@ public final class CreateHooks {
         return null;
     }
 
+    /** As {@link #noBlockEntity(Level, BlockPos)}, for a lookup that a mod redirected. */
+    @Nullable
+    public static BlockEntity noBlockEntity(Object network, Level level, BlockPos pos) {
+        return null;
+    }
+
     /** A kinetic block that is still in its level, or null. */
     @Nullable
     public static Object present(Object kineticBlock) {
-        return ((BlockEntity) kineticBlock).isRemoved() ? null : kineticBlock;
+        BlockEntity blockEntity = (BlockEntity) kineticBlock;
+        MethodHandle parent = PARENT.get(blockEntity.getClass()).orElse(null);
+        if (parent != null) {
+            try {
+                blockEntity = (BlockEntity) parent.invokeExact(blockEntity);
+            } catch (Throwable e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return blockEntity.isRemoved() ? null : kineticBlock;
     }
+
+    // Some Create Aeronautics blocks contain a second kinetic block, and only its parent knows when
+    // it is removed.
+    private static final ClassValue<Optional<MethodHandle>> PARENT = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            try {
+                Method parent = type.getMethod("getParentBlockEntity");
+                parent.setAccessible(true);
+                return Optional.of(MethodHandles.lookup().unreflect(parent)
+                    .asType(MethodType.methodType(BlockEntity.class, BlockEntity.class)));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                // An addon's public methods can name classes of a mod that is not installed.
+                return Optional.empty();
+            }
+        }
+    };
 
     /** What a block adds to its network, which is nothing once another region took it out. */
     public static Object orZero(Map<?, ?> amounts, Object kineticBlock) {
@@ -632,7 +665,7 @@ public final class CreateHooks {
     private static void leaveToOwnRegion(BlockEntity blockEntity, Runnable work) {
         TessellateApi.executeOnRegion((ServerLevel) blockEntity.getLevel(),
             blockEntity.getBlockPos(), () -> {
-                if (!blockEntity.isRemoved()) {
+                if (present(blockEntity) != null) {
                     work.run();
                 }
             });

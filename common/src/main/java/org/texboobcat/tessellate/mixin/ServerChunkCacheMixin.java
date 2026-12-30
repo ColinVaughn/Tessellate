@@ -14,7 +14,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameRules;
-import net.minecraft.world.level.LocalMobCapCalculator;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.core.registries.Registries;
@@ -33,10 +32,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.slf4j.Logger;
 import org.texboobcat.tessellate.Config;
+import org.texboobcat.tessellate.compat.servercore.PendingBroadcasts;
 import org.texboobcat.tessellate.PlatformHooks;
 import org.texboobcat.tessellate.guard.RegionThreadContext;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.LevelRegionIndex;
+import org.texboobcat.tessellate.region.LevelScans;
+import org.texboobcat.tessellate.region.MobCensus;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.MissingChunks;
 import org.texboobcat.tessellate.region.ParallelNaturalSpawner;
@@ -44,6 +46,8 @@ import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.Region;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.TickingChunkSet;
+import org.texboobcat.tessellate.region.TickingChunks;
 import org.texboobcat.tessellate.region.WorkCursor;
 import org.texboobcat.tessellate.region.MainThreadCalls;
 import org.texboobcat.tessellate.region.WorkerChunkCache;
@@ -51,6 +55,7 @@ import org.texboobcat.tessellate.region.WorkerChunkResolvers;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -106,6 +111,26 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         new LevelRegionIndex.RegionalChunkWork(run -> () -> true, () -> { },
             region -> { }, () -> { });
 
+    @Unique
+    @Nullable
+    private PendingBroadcasts<ChunkHolder> tessellate$pendingBroadcasts;
+
+    @Unique
+    private static final int TESSELLATE$WALK_TICKS = 20;
+
+    @Unique
+    @Nullable
+    private Iterator<ChunkHolder> tessellate$holderWalk;
+
+    @Unique
+    private boolean tessellate$walkEveryTick;
+
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void tessellate$sharePendingBroadcasts(CallbackInfo ci) {
+        this.tessellate$pendingBroadcasts =
+            PendingBroadcasts.install(this, ServerChunkCache.class);
+    }
+
     @Inject(method = "tickChunks", at = @At("HEAD"), cancellable = true)
     private void tessellate$replaceWithRegionalChunkTick(CallbackInfo ci) {
         LevelRegionIndex index = RegionTracker.index(this.level);
@@ -118,6 +143,11 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
 
     @Override
     public void tessellate$prepareRegionalChunks(LevelRegionIndex index) {
+        if (this.tessellate$pendingBroadcasts != null) {
+            // Keep loaded chunks that do not tick now: they hold their changes until they do.
+            this.tessellate$pendingBroadcasts.removeIf(holder -> holder.getFullChunkFuture()
+                .getNow(ChunkHolder.UNLOADED_LEVEL_CHUNK).orElse(null) == null);
+        }
         long gameTime = this.level.getGameTime();
         long inhabitedDelta = gameTime - this.lastInhabitedUpdate;
         this.lastInhabitedUpdate = gameTime;
@@ -127,27 +157,28 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
         Map<Integer, List<LevelChunk>> regional = new HashMap<>();
         List<LevelChunk> unowned = new ArrayList<>();
         LongSet eligibleChunks = new LongOpenHashSet();
-        if (!this.level.isDebug()) {
-            tessellate$collectTickingChunks(index, regional, unowned, eligibleChunks,
-                chunksRunNormally);
-        }
+        int spawnableChunks = chunksRunNormally
+            ? this.distanceManager.getNaturalSpawnChunkCount()
+            : 0;
+        ParallelNaturalSpawner.Players players =
+            chunksRunNormally && tessellate$canRunParallelSpawning(spawnableChunks)
+                ? new ParallelNaturalSpawner.Players(this.level)
+                : null;
+        MobCensus census = tessellate$scanLevel(index, regional, unowned, eligibleChunks,
+            chunksRunNormally, spawnableChunks, players);
         int randomTickSpeed = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
         boolean periodicSpawnTick = this.level.getLevelData().getGameTime() % 400L == 0L;
 
         NaturalSpawner.SpawnState spawnState = null;
         boolean parallelSpawnAttempted = false;
-        if (chunksRunNormally) {
-            List<Entity> entities = new ArrayList<>();
-            this.level.getAllEntities().forEach(entities::add);
-            int spawnableChunks = this.distanceManager.getNaturalSpawnChunkCount();
-            spawnState = NaturalSpawner.createState(spawnableChunks, entities,
-                this::tessellate$getFullChunk, new LocalMobCapCalculator(this.chunkMap));
+        if (census != null) {
+            spawnState = census.result();
             this.lastSpawnState = spawnState;
 
-            if (tessellate$canRunParallelSpawning(spawnableChunks)) {
+            if (players != null) {
                 parallelSpawnAttempted = true;
                 ParallelNaturalSpawner.State parallelState = tessellate$newParallelSpawnState(
-                    spawnableChunks, spawnState, entities);
+                    spawnableChunks, spawnState, census, players);
                 if (parallelState == null) {
                     tessellate$finishChunkFallback(regional, unowned, index, spawnState,
                         eligibleChunks, inhabitedDelta, randomTickSpeed, periodicSpawnTick, true);
@@ -179,26 +210,126 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
             () -> tessellate$finishGlobalChunkWork(index, unowned, chunksRunNormally));
     }
 
+    // Finds ticking chunks and counts mobs. Both read the whole level while most workers are idle,
+    // so the work is shared with them. Null if no mobs are to be counted.
     @Unique
-    private void tessellate$collectTickingChunks(LevelRegionIndex index,
+    @Nullable
+    private MobCensus tessellate$scanLevel(LevelRegionIndex index,
             Map<Integer, List<LevelChunk>> regional, List<LevelChunk> unowned,
-            LongSet eligibleChunks, boolean chunksRunNormally) {
-        for (ChunkHolder holder : ((ChunkMapInvoker) this.chunkMap).tessellate$getChunks()) {
-            LevelChunk chunk = holder.getTickingChunk();
-            if (chunk == null) {
-                continue;
+            LongSet eligibleChunks, boolean chunksRunNormally, int spawnableChunks,
+            @Nullable ParallelNaturalSpawner.Players players) {
+        TickingChunkSet set = ((TickingChunkSet.Access) this.chunkMap).tessellate$tickingChunks();
+        tessellate$findUnannounced(set);
+        List<Entity> entities = new ArrayList<>();
+        if (chunksRunNormally) {
+            this.level.getAllEntities().forEach(entities::add);
+        }
+
+        TickingChunks ticking;
+        MobCensus census;
+        int most = LevelScans.mostParts();
+        while (true) {
+            ticking = new TickingChunks(set, most, this::getVisibleChunkIfPresent);
+            census = chunksRunNormally
+                ? tessellate$newCensus(
+                    LevelScans.parts(entities, LevelScans.SMALLEST_PART, most),
+                    spawnableChunks, players)
+                : null;
+            List<Runnable> scans = new ArrayList<>(ticking.parts());
+            if (census != null) {
+                scans.addAll(census.parts());
             }
-            Region region = index.regionForChunk(chunk.getPos());
+            if (LevelScans.run(scans, 2)) {
+                break;
+            }
+            most = 1;
+        }
+        tessellate$sortTicking(ticking, set, index, regional, unowned, eligibleChunks,
+            chunksRunNormally);
+        return census;
+    }
+
+    @Unique
+    private void tessellate$sortTicking(TickingChunks ticking, TickingChunkSet set,
+            LevelRegionIndex index, Map<Integer, List<LevelChunk>> regional,
+            List<LevelChunk> unowned, LongSet eligibleChunks, boolean chunksRunNormally) {
+        boolean debug = this.level.isDebug();
+        ticking.forEach(set, (chunk, pos) -> {
+            if (debug) {
+                return;
+            }
+            Region region = index.regionForChunk(pos);
             if (region == null) {
                 unowned.add(chunk);
             } else {
                 regional.computeIfAbsent(region.id(), ignored -> new ArrayList<>()).add(chunk);
             }
-            ChunkPos pos = chunk.getPos();
             if (chunksRunNormally && tessellate$isSpawnEligible(pos)) {
                 eligibleChunks.add(pos.toLong());
             }
+        });
+    }
+
+    // Another mod's chunk loading may not report chunks that start to tick, so this checks all
+    // loaded chunks over the course of a second. Once it finds an unreported one, it checks all of
+    // them every tick, as vanilla does: a chunk found late also sends its block changes late.
+    @Unique
+    private void tessellate$findUnannounced(TickingChunkSet set) {
+        try {
+            if (this.tessellate$walkEveryTick || this.tessellate$holderWalk == null
+                || !this.tessellate$holderWalk.hasNext()) {
+                this.tessellate$holderWalk =
+                    ((ChunkMapInvoker) this.chunkMap).tessellate$getChunks().iterator();
+            }
+            Iterator<ChunkHolder> walk = this.tessellate$holderWalk;
+            int left = this.chunkMap.size() / TESSELLATE$WALK_TICKS + 1;
+            while (walk.hasNext() && (left-- > 0 || this.tessellate$walkEveryTick)) {
+                ChunkHolder holder = walk.next();
+                tessellate$noteTicking(set, holder);
+            }
+        } catch (RuntimeException changedMeanwhile) {
+            // Vanilla replaces its map of loaded chunks instead of changing it, but another mod's
+            // may change.
+            this.tessellate$holderWalk = null;
         }
+    }
+
+    @Unique
+    private void tessellate$noteTicking(TickingChunkSet set, ChunkHolder holder) {
+        if (holder.getTickingChunk() != null && set.changed(holder.getPos().toLong(), true)
+            && !this.tessellate$walkEveryTick) {
+            this.tessellate$walkEveryTick = true;
+            TESSELLATE$LOGGER.info("tessellate: chunks of {} start to tick unannounced, as with "
+                + "another mod's chunk loading; looking at every loaded chunk in each tick",
+                this.level.dimension().location());
+        }
+    }
+
+    @Override
+    public boolean tessellate$chunksAnnounceTicking() {
+        return !this.tessellate$walkEveryTick;
+    }
+
+    @Unique
+    private MobCensus tessellate$newCensus(List<List<Entity>> entities, int spawnableChunks,
+            @Nullable ParallelNaturalSpawner.Players players) {
+        return new MobCensus(entities,
+            (some, chunks, caps) -> NaturalSpawner.createState(spawnableChunks, some, chunks, caps),
+            this.chunkMap, this::tessellate$getFullChunk, players);
+    }
+
+    @Override
+    public NaturalSpawner.SpawnState tessellate$countMobs(int parts) {
+        List<Entity> entities = new ArrayList<>();
+        this.level.getAllEntities().forEach(entities::add);
+        MobCensus census = tessellate$newCensus(LevelScans.parts(entities, 1, parts),
+            this.distanceManager.getNaturalSpawnChunkCount(),
+            new ParallelNaturalSpawner.Players(this.level));
+        RegionWorkers.runAllAndWait(census.parts());
+        if (!census.isComplete()) {
+            throw new IllegalStateException("the parts did not note every counted entity");
+        }
+        return census.result();
     }
 
     @Unique
@@ -218,10 +349,17 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
     @Unique
     @Nullable
     private ParallelNaturalSpawner.State tessellate$newParallelSpawnState(int spawnableChunks,
-            NaturalSpawner.SpawnState spawnState, List<Entity> entities) {
+            NaturalSpawner.SpawnState spawnState, MobCensus census,
+            ParallelNaturalSpawner.Players players) {
+        if (!census.isComplete()) {
+            ParallelNaturalSpawner.degradeToSerial("incomplete_mob_count",
+                "another mod changes how vanilla counts the mobs of a level");
+            return null;
+        }
         try {
-            return new ParallelNaturalSpawner.State(this.level, spawnableChunks,
-                spawnState.getMobCategoryCounts(), entities, this::tessellate$getFullChunk);
+            return new ParallelNaturalSpawner.State(spawnableChunks,
+                spawnState.getMobCategoryCounts(), players, census,
+                this::tessellate$getFullChunk);
         } catch (Throwable failure) {
             ParallelNaturalSpawner.failed();
             ParallelNaturalSpawner.degradeToSerial(
@@ -524,6 +662,9 @@ public abstract class ServerChunkCacheMixin implements LevelRegionIndex.Regional
                     ChunkHolder holder = this.getVisibleChunkIfPresent(
                         chunk.getPos().toLong());
                     if (holder != null) {
+                        if (this.tessellate$pendingBroadcasts != null) {
+                            this.tessellate$pendingBroadcasts.remove(holder);
+                        }
                         holder.broadcastChanges(chunk);
                     }
                 }

@@ -389,7 +389,7 @@ public final class RegionWorkers {
     static void blockForRegions(Runnable wait) {
         boolean notified = beforeMainThreadWait.getAsBoolean();
         try {
-            wait.run();
+            PhaseStats.measure(PhaseStats.Phase.REGION_WAITS, wait);
         } finally {
             if (notified) {
                 afterMainThreadWait.run();
@@ -695,12 +695,14 @@ public final class RegionWorkers {
                     return List.copyOf(this.waiting);
                 }
                 awaited = this;
+                long start = PhaseStats.begin(PhaseStats.Phase.REGION_WAITS);
                 try {
                     wait();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("interrupted waiting for region workers", e);
                 } finally {
+                    PhaseStats.end(PhaseStats.Phase.REGION_WAITS, start);
                     awaited = null;
                 }
             }

@@ -74,6 +74,14 @@ export const EXPLANATIONS: Record<string, Explanation> = {
       + "Check level.hasChunkAt / isLoaded first, or move the cross-region access to "
       + `${API}.executeOnRegion(level, pos, work) so it runs on the owner of that position.`,
   },
+  incomplete_mob_count: {
+    kind: "fallback_reason_code",
+    meaning: "Another mod changes how vanilla counts the mobs of a level "
+      + "(NaturalSpawner.createState), so the count of several threads could not be used. Only "
+      + "parallel natural spawning is off for the rest of the session.",
+    fix: "Leave the entities and chunk lookups of NaturalSpawner.createState as they are, or "
+      + "change the counts of the SpawnState it returns.",
+  },
   worker_exception: {
     kind: "fallback_reason_code",
     meaning: "Code running on a region worker threw an exception, so Tessellate fell back to "

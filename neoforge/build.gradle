@@ -30,7 +30,7 @@ loom {
             server()
             runDir '../run/benchmark'
             property 'tessellate.benchmark', 'true'
-            ['warmup', 'seconds', 'animals', 'jfr'].each { name ->
+            ['warmup', 'seconds', 'animals', 'sites', 'jfr'].each { name ->
                 if (project.hasProperty("benchmark.${name}")) {
                     property "tessellate.benchmark.${name}", project.property("benchmark.${name}")
                 }

@@ -23,13 +23,15 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
+import org.texboobcat.tessellate.region.ConcurrentObject2ObjectMap;
 import org.texboobcat.tessellate.region.RegionShardedEntityStorage;
 import org.texboobcat.tessellate.region.MainThreadCalls;
+import org.texboobcat.tessellate.region.SharedReadLong2ObjectMap;
 
+import java.util.Collections;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.concurrent.ConcurrentHashMap;
 
 // Swaps the entity section storage for the sharded one. At construction, because a final
 // LevelEntityGetterAdapter captures the storage, and would keep reading the old one.
@@ -57,10 +59,26 @@ public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess
     @Mutable
     private Long2ObjectMap<Visibility> chunkVisibility;
 
+    // Its type is package-private.
+    @Shadow
+    @Final
+    @Mutable
+    @SuppressWarnings("rawtypes")
+    private Long2ObjectMap chunkLoadStatuses;
+
     @Shadow
     @Final
     @Mutable
     Set<UUID> knownUuids;
+
+    // Workers read it in every block entity tick while the main thread loads and unloads chunks.
+    @Inject(method = "<init>", at = @At("RETURN"))
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private void tessellate$shareLoadStatuses(CallbackInfo ci) {
+        Long2ObjectMap shared = new SharedReadLong2ObjectMap();
+        shared.defaultReturnValue(this.chunkLoadStatuses.defaultReturnValue());
+        this.chunkLoadStatuses = shared;
+    }
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void tessellate$installShardedStorage(Class<T> entityClass,
@@ -82,7 +100,7 @@ public abstract class PersistentEntitySectionManagerMixin<T extends EntityAccess
 
         // Written on every entity add, which entity ticking itself causes constantly, so two
         // region workers would otherwise write this set with nothing between them.
-        this.knownUuids = ConcurrentHashMap.newKeySet();
+        this.knownUuids = Collections.newSetFromMap(new ConcurrentObject2ObjectMap<>());
 
         TESSELLATE_LOGGER.info("tessellate: entity sections sharded by region cell (shift {})",
             Config.sectionShift);

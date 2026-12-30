@@ -37,6 +37,8 @@ class MixinAuditTest {
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String WRAP_OPERATION =
         "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
+    private static final String WRAP_METHOD =
+        "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;";
     private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
     private static final String LOCAL = "Lcom/llamalad7/mixinextras/sugar/Local;";
     private static final String COERCE = "Lorg/spongepowered/asm/mixin/injection/Coerce;";
@@ -124,6 +126,100 @@ class MixinAuditTest {
     }
 
     @Test
+    void aWrappedReadOfAStaticFieldMustFitIt() {
+        String cache = "L" + TARGET + ";CACHE:" + MAP;
+        ClassNode fits = mixin(TARGET, false);
+        wrapField(fits, "(" + OPERATION + ")" + MAP, cache);
+        ClassNode wrong = mixin(TARGET, false);
+        wrapField(wrong, "(" + OPERATION + ")V", cache);
+        ClassNode misses = mixin(TARGET, false);
+        wrapField(misses, "(" + OPERATION + ")" + MAP, "L" + TARGET + ";CACHE:I");
+
+        assertEquals(List.of(), problems(fits, usesCache(Opcodes.GETSTATIC)));
+        assertReports(problems(wrong, usesCache(Opcodes.GETSTATIC)), "returns V, but at run");
+        assertReports(problems(misses, usesCache(Opcodes.GETSTATIC)),
+            "@WrapOperation tessellate$read: 0 injection points in [run]");
+        assertReports(problems(fits, usesCache(Opcodes.PUTSTATIC)), "but at run()V needs ");
+    }
+
+    @Test
+    void aWrappedFieldOfAnObjectMustFitWhatIsDoneWithIt() {
+        String count = "L" + TARGET + ";count:I";
+        String owner = "(L" + TARGET + ";";
+        ClassNode reads = mixin(TARGET, false);
+        wrapField(reads, owner + OPERATION + ")I", count);
+        ClassNode writes = mixin(TARGET, false);
+        wrapField(writes, owner + "I" + OPERATION + ")V", count);
+        ClassNode withoutValue = mixin(TARGET, false);
+        wrapField(withoutValue, owner + OPERATION + ")V", count);
+
+        // Without an opcode it is both, and no handler fits both.
+        assertReports(problems(reads, countsUp()), "but at run()V needs ");
+        setAt(handler(reads, "tessellate$read"), "opcode", Opcodes.GETFIELD);
+        setAt(handler(writes, "tessellate$read"), "opcode", Opcodes.PUTFIELD);
+        setAt(handler(withoutValue, "tessellate$read"), "opcode", Opcodes.PUTFIELD);
+        assertEquals(List.of(), problems(reads, countsUp()));
+        assertEquals(List.of(), problems(writes, countsUp()));
+        assertReports(problems(withoutValue, countsUp()), "but at run()V needs ");
+
+        setAt(handler(writes, "tessellate$read"), "opcode", Opcodes.PUTSTATIC);
+        assertReports(problems(writes, countsUp()), "0 injection points in [run]");
+    }
+
+    private static Map<String, byte[]> countsUp() {
+        return Map.of(TARGET, write(TARGET, node -> {
+            MethodNode run = (MethodNode) node.visitMethod(Opcodes.ACC_STATIC, "run", "()V", null,
+                null);
+            run.visitInsn(Opcodes.ACONST_NULL);
+            run.visitInsn(Opcodes.DUP);
+            run.visitFieldInsn(Opcodes.GETFIELD, TARGET, "count", "I");
+            run.visitFieldInsn(Opcodes.PUTFIELD, TARGET, "count", "I");
+            run.visitInsn(Opcodes.RETURN);
+        }));
+    }
+
+    private static Map<String, byte[]> usesCache(int opcode) {
+        return Map.of(TARGET, write(TARGET, node -> {
+            MethodNode run = (MethodNode) node.visitMethod(Opcodes.ACC_STATIC, "run", "()V", null,
+                null);
+            run.visitInsn(Opcodes.ACONST_NULL);
+            run.visitFieldInsn(opcode, TARGET, "CACHE", MAP);
+            run.visitInsn(Opcodes.RETURN);
+        }));
+    }
+
+    private static void wrapField(ClassNode mixin, String desc, String field) {
+        MethodNode read = method(mixin, Opcodes.ACC_STATIC, "tessellate$read", desc);
+        injector(read, WRAP_OPERATION, "run", "FIELD", field);
+    }
+
+    @Test
+    void aWrapMethodHandlerMustFitTheMethod() {
+        ClassNode fits = fittingMixin();
+        wrapMethod(fits, 0, "count", "(" + OPERATION + ")I");
+        ClassNode misses = fittingMixin();
+        wrapMethod(misses, 0, "total", "(" + OPERATION + ")I");
+        ClassNode wrong = fittingMixin();
+        wrapMethod(wrong, Opcodes.ACC_STATIC, "count", "(" + OPERATION + ")Z");
+
+        assertEquals(List.of(), problems(fits, target(false)));
+        assertReports(problems(misses, target(false)),
+            "@WrapMethod tessellate$count: no method total");
+        List<String> problems = problems(wrong, target(false));
+        assertReports(problems, "@WrapMethod tessellate$count: static, but its target at count()I");
+        assertReports(problems, "returns Z, but at count()I needs I");
+    }
+
+    private static void wrapMethod(ClassNode mixin, int access, String method, String desc) {
+        MethodNode handler = method(mixin, access, "tessellate$count", desc);
+        AnnotationVisitor wrap = handler.visitAnnotation(WRAP_METHOD, true);
+        AnnotationVisitor methods = wrap.visitArray("method");
+        methods.visit(null, method);
+        methods.visitEnd();
+        wrap.visitEnd();
+    }
+
+    @Test
     void aCallbackMustFitTheTargetsReturnTypeAndModifiers() {
         ClassNode intoInt = fittingMixin();
         setAnnotationValue(handler(intoInt, "tessellate$init"), INJECT, "method",
@@ -150,13 +246,13 @@ class MixinAuditTest {
         handler(redirect, "tessellate$lease").visitAnnotation(
             "Lorg/spongepowered/asm/mixin/injection/Redirect;", true);
         ClassNode field = fittingMixin();
-        setAt(handler(field, "tessellate$lease"), "value", "FIELD");
+        setAt(handler(field, "tessellate$lease"), "value", "NEW");
         ClassNode slice = fittingMixin();
         handler(slice, "tessellate$lease").visibleAnnotations.get(0).visit("slice", "x");
 
         assertReports(problems(redirect, target(false)),
             "the audit does not model Lorg/spongepowered/asm/mixin/injection/Redirect;");
-        assertReports(problems(field, target(false)), "the audit does not model @At(\"FIELD\")");
+        assertReports(problems(field, target(false)), "the audit does not model @At(\"NEW\")");
         assertReports(problems(slice, target(false)),
             "@Inject tessellate$lease: the audit does not model slice");
     }

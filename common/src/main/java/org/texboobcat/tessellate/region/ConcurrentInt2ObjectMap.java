@@ -9,9 +9,11 @@ import it.unimi.dsi.fastutil.objects.ObjectSet;
 import it.unimi.dsi.fastutil.ints.AbstractInt2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 
+import javax.annotation.Nullable;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 // An Int2ObjectMap that tolerates writes during iteration. fastutil's synchronized wrapper is not
 // enough: the caller has to hold its lock across an iteration, which vanilla does not do when it
@@ -19,9 +21,47 @@ import java.util.concurrent.ConcurrentHashMap;
 //
 // Iterates in hash order, where vanilla's linked map keeps insertion order. A caller that takes the
 // first match of an unsorted query can therefore pick a different entity.
-public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
+public class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
+
+    private record Walk(long changes, Object[] values) {
+    }
 
     private final ConcurrentHashMap<Integer, V> backing = new ConcurrentHashMap<>();
+    private final boolean walkedOften;
+    private final AtomicLong changes = new AtomicLong();
+    @Nullable
+    private volatile Walk lastWalk;
+
+    public ConcurrentInt2ObjectMap() {
+        this(false);
+    }
+
+    /**
+     * If {@code walkedOften}, caches the values in an array between changes. The backing map is
+     * slow to iterate, especially once it has been large, because it never shrinks.
+     */
+    ConcurrentInt2ObjectMap(boolean walkedOften) {
+        this.walkedOften = walkedOften;
+    }
+
+    private void changed() {
+        if (this.walkedOften) {
+            this.changes.incrementAndGet();
+            this.lastWalk = null;
+        }
+    }
+
+    // Read the change count before iterating, so an array that misses a change is never reused.
+    @SuppressWarnings("unchecked")
+    private V[] walk() {
+        long now = this.changes.get();
+        Walk walk = this.lastWalk;
+        if (walk == null || walk.changes() != now) {
+            walk = new Walk(now, this.backing.values().toArray());
+            this.lastWalk = walk;
+        }
+        return (V[]) walk.values();
+    }
 
     @Override
     public V get(int key) {
@@ -32,12 +72,14 @@ public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
     @Override
     public V put(int key, V value) {
         V previous = this.backing.put(key, value);
+        this.changed();
         return previous == null ? this.defRetValue : previous;
     }
 
     @Override
     public V remove(int key) {
         V previous = this.backing.remove(key);
+        this.changed();
         return previous == null ? this.defRetValue : previous;
     }
 
@@ -64,6 +106,7 @@ public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
     @Override
     public void clear() {
         this.backing.clear();
+        this.changed();
     }
 
     // Deriving this from the entry set would allocate an entry per entity, and mob-cap counting
@@ -75,6 +118,7 @@ public final class ConcurrentInt2ObjectMap<V> extends AbstractInt2ObjectMap<V> {
             public ObjectIterator<V> iterator() {
                 return backing.isEmpty()
                     ? ObjectIterators.emptyIterator()
+                    : walkedOften ? ObjectIterators.wrap(walk())
                     : ObjectIterators.asObjectIterator(backing.values().iterator());
             }
 

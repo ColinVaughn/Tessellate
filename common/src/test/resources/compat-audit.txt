@@ -207,3 +207,253 @@ neoforge quark pMjjsBGF 4.1-488
 neoforge quark PVhkl2hW 4.1-489
 neoforge quark EAcIW3dC 4.1-490
 neoforge quark ZVTWK6HS 4.1-491
+
+# Lithium: lithium.LithiumInternerMixin, lithium.GameEventDispatcherStorageMixin (from 0.14.5).
+fabric   lithium 2mbrKlX3 0.14.0-snapshot+mc1.21.1-build.88
+neoforge lithium BrMIoIMv 0.14.0-snapshot+mc1.21.1-build.88
+fabric   lithium frXUdgvL 0.14.2-snapshot+mc1.21.1-build.90
+neoforge lithium KhdehJ6l 0.14.2-snapshot+mc1.21.1-build.90
+fabric   lithium 9xfJi96s 0.14.3-snapshot+mc1.21.1-build.92
+neoforge lithium dQrmTeoA 0.14.3-snapshot+mc1.21.1-build.92
+fabric   lithium GGl8GkvX 0.14.5+mc1.21.1
+neoforge lithium rzC1olaY 0.14.5+mc1.21.1
+fabric   lithium GtRRmh9W 0.14.6+mc1.21.1
+neoforge lithium fyVzZaMa 0.14.6+mc1.21.1
+fabric   lithium NHA11tBg 0.14.7+mc1.21.1
+neoforge lithium cU1Q9UWL 0.14.7+mc1.21.1
+fabric   lithium 3HMQZXbw 0.14.8+mc1.21.1
+neoforge lithium ccgnTSUG 0.14.8+mc1.21.1
+fabric   lithium MM5BBBOK 0.15.0+mc1.21.1
+neoforge lithium xYxpXTIt 0.15.0+mc1.21.1
+fabric   lithium E5eJVp4O 0.15.1+mc1.21.1
+neoforge lithium G5SDYehn 0.15.1+mc1.21.1
+fabric   lithium Yu6L8EnD 0.15.2+mc1.21.1
+neoforge lithium OLpCvF3o 0.15.2+mc1.21.1
+fabric   lithium XQJtuOTA 0.15.3+mc1.21.1
+neoforge lithium RXHf27Wv 0.15.3+mc1.21.1
+fabric   lithium N08Z8wog 0.15.4+mc1.21.1
+neoforge lithium DDUrRVCA 0.15.4+mc1.21.1
+
+# Immersive Engineering: immersiveengineering.* mixins. NeoForge only.
+neoforge immersiveengineering UoruPMQV 12.0.0-182
+neoforge immersiveengineering En8VM1jV 12.1.0-185
+neoforge immersiveengineering f2NqYnnB 12.1.1-186
+neoforge immersiveengineering 7uBp7xUp 12.2.0-187
+neoforge immersiveengineering AqijsV5Y 12.3.0-188
+neoforge immersiveengineering j51zY43a 12.3.1-189
+neoforge immersiveengineering hd09r1gE 12.3.2-190
+neoforge immersiveengineering J9M5YW0v 12.3.3-191
+neoforge immersiveengineering xDZWulIs 12.4.0-192
+neoforge immersiveengineering 6G3o1s7e 12.4.1-193
+neoforge immersiveengineering uNRARSH2 12.4.2-194
+
+# Iron's Spells 'n Spellbooks (mod id irons_spellbooks): ironsspellbooks.* mixins.
+# NeoForge only.
+neoforge irons-spells-n-spellbooks CyKAZm7z 1.21.1-3.10.1
+neoforge irons-spells-n-spellbooks K4HCDykO 1.21.1-3.11.0
+neoforge irons-spells-n-spellbooks uYnBmwyP 1.21.1-3.12.1
+neoforge irons-spells-n-spellbooks iOTl8hda 1.21.1-3.12.2
+neoforge irons-spells-n-spellbooks lWV4r0pV 1.21.1-3.12.3
+neoforge irons-spells-n-spellbooks ffmzJG9V 1.21.1-3.13.0
+neoforge irons-spells-n-spellbooks 9PTiIbvt 1.21.1-3.14.4
+neoforge irons-spells-n-spellbooks 4GN2MStD 1.21.1-3.14.8
+neoforge irons-spells-n-spellbooks 7vZVzEH1 1.21.1-3.15.0
+neoforge irons-spells-n-spellbooks 5pHjdPbv 1.21.1-3.15.1
+neoforge irons-spells-n-spellbooks Cu7ovsnN 1.21.1-3.15.2
+neoforge irons-spells-n-spellbooks sPqLXk3a 1.21.1-3.15.5
+neoforge irons-spells-n-spellbooks GpAw0Y4D 1.21.1-3.15.6
+neoforge irons-spells-n-spellbooks AvHIYbZi 1.21.1-3.16.0
+neoforge irons-spells-n-spellbooks l6y70Qts 1.21.1-3.16.1
+neoforge irons-spells-n-spellbooks RtvqnbKi 1.21.1-3.16.2
+neoforge irons-spells-n-spellbooks slKLosTb 1.21.1-3.16.3
+neoforge irons-spells-n-spellbooks Gzh2DpBL 1.21.1-3.16.4
+neoforge irons-spells-n-spellbooks ZRR0xe46 1.21.1-3.16.5
+
+# Ars Nouveau (mod id ars_nouveau): arsnouveau.FamiliarEntityMixin. NeoForge only.
+neoforge ars-nouveau c8Ssk6O6 5.8.2
+neoforge ars-nouveau 3ZneDEV4 5.8.3
+neoforge ars-nouveau asuvWDxU 5.8.4
+neoforge ars-nouveau eWFT4zXG 5.8.5
+neoforge ars-nouveau qVheh4H2 5.8.6
+neoforge ars-nouveau 6HjOoz99 5.9.0
+neoforge ars-nouveau EqUriQjO 5.9.1
+neoforge ars-nouveau OBJEolKK 5.9.2
+neoforge ars-nouveau OxDRzp1L 5.9.3
+neoforge ars-nouveau XbkLdBPV 5.9.4
+neoforge ars-nouveau wMbhv5fp 5.10.0
+neoforge ars-nouveau GDlb35ZZ 5.10.1
+neoforge ars-nouveau 25UIRyBN 5.10.2
+neoforge ars-nouveau xIV96Oiu 5.10.3
+neoforge ars-nouveau kbGRLdlE 5.10.4
+neoforge ars-nouveau DwPYVJRe 5.10.5
+neoforge ars-nouveau pFwdTxwL 5.10.6
+neoforge ars-nouveau o3KBA7yy 5.11.0
+neoforge ars-nouveau iZimtaF0 5.11.1
+neoforge ars-nouveau jQHRV6Y0 5.11.2
+neoforge ars-nouveau BmGGrC9A 5.11.3
+neoforge ars-nouveau IFrXME1k 5.11.4
+neoforge ars-nouveau 8VP4YHYr 5.11.5
+neoforge ars-nouveau ZjQKuuy5 5.11.6
+neoforge ars-nouveau 7it3AMKj 5.11.7
+neoforge ars-nouveau lEeNuwlW 5.12.0
+neoforge ars-nouveau 7IK2KsiH 5.12.1
+neoforge ars-nouveau ugLa4qlw 5.13.0
+neoforge ars-nouveau qEFs5RRw 5.13.1
+neoforge ars-nouveau 1VWyxABY 5.13.2
+neoforge ars-nouveau yWDnir1o 5.13.3
+neoforge ars-nouveau CHw9k5Va 5.13.4
+neoforge ars-nouveau ALmdjtiq 5.13.5
+neoforge ars-nouveau QdnXYimH 5.14.0
+
+# Applied Energistics 2 (mod id ae2): ae2.* mixins. NeoForge only.
+neoforge ae2 BXufDcIQ 19.0.20-beta
+neoforge ae2 RBx6QI1k 19.0.21-beta
+neoforge ae2 bW57A2dn 19.0.22-beta
+neoforge ae2 5QRSvy1M 19.0.23-beta
+neoforge ae2 fd0eWnni 19.0.24
+neoforge ae2 EqqVJiaM 19.0.25
+neoforge ae2 ATqt4KNJ 19.0.26
+neoforge ae2 MtfkxF8X 19.0.27
+neoforge ae2 Sx1PeddP 19.1.0-beta
+neoforge ae2 LuX5CLrK 19.1.1-beta
+neoforge ae2 eLN5Fcvz 19.1.2-beta
+neoforge ae2 eLhFW15k 19.1.3-beta
+neoforge ae2 XirZ0Ibs 19.2.0-beta
+neoforge ae2 k9EF1Igr 19.2.1-beta
+neoforge ae2 FsBnZLCO 19.2.2-beta
+neoforge ae2 yFGEjQGA 19.2.3-beta
+neoforge ae2 T1yX86cQ 19.2.4
+neoforge ae2 GWkCs8BE 19.2.5-beta
+neoforge ae2 TBO9tagI 19.2.6-beta
+neoforge ae2 2tpOzdrK 19.2.7
+neoforge ae2 oq9bmQCW 19.2.8
+neoforge ae2 DUSBnYm0 19.2.9
+neoforge ae2 juQOuKVW 19.2.10
+neoforge ae2 FcobeuQZ 19.2.11
+neoforge ae2 Skhspwxl 19.2.12
+neoforge ae2 SSa4JmFc 19.2.13
+neoforge ae2 mbQJm4mU 19.2.14
+neoforge ae2 gl74ldr3 19.2.15
+neoforge ae2 V7DsUIUp 19.2.16
+neoforge ae2 kfyIqgJ6 19.2.17
+neoforge ae2 KDnFUmMm 19.2.18
+neoforge ae2 DxZ2waV0 19.2.19
+neoforge ae2 7Ac6mXbf 19.2.20
+
+# Ender IO (mod id enderio): enderio.* mixins. NeoForge only.
+neoforge enderio wB7CxVgn 8.1.0
+neoforge enderio JZapEEvP 8.1.1-beta
+neoforge enderio aK4EJhyQ 8.1.2-beta
+neoforge enderio vWHOxY3b 8.1.3-beta
+neoforge enderio HEAa9wqx 8.2.0-alpha
+neoforge enderio a6PXkRkq 8.2.1-alpha
+neoforge enderio 5gTvdFmL 8.2.2-alpha
+neoforge enderio j7hVMHNk 8.2.3-beta
+neoforge enderio 1u0hwwMY 8.2.4-beta
+neoforge enderio 3DQLXt3U 8.2.5-beta
+neoforge enderio ZuveB25r 8.2.6-beta
+neoforge enderio eZLhhXlc 8.2.7-beta
+neoforge enderio CVue8NE8 8.2.8-beta
+neoforge enderio 5iSb68hN 8.2.9-beta
+neoforge enderio 9kbAHooJ 8.2.10-beta
+neoforge enderio Tfs8aJPH 8.2.11-beta
+neoforge enderio 2bHl1dCW 8.2.12-beta
+neoforge enderio KUk8AN5v 8.2.13-beta
+neoforge enderio dwJgjnxp 8.2.14-beta
+neoforge enderio Lh2nXYYM 8.2.15-beta
+
+# Modonomicon (mod id modonomicon): modonomicon.BookUnlockStateManagerMixin. The Fabric releases
+# give their version as "unspecified", so no range matches them.
+neoforge modonomicon zwqaC4YK 1.111.2
+neoforge modonomicon YB5lk05T 1.112
+neoforge modonomicon DCkcXPW9 1.112.1
+neoforge modonomicon DDinJiv8 1.112.2
+neoforge modonomicon FG2vZsT5 1.113.0
+neoforge modonomicon qGn5TNRB 1.114.0
+neoforge modonomicon jM4sKTil 1.114.1
+neoforge modonomicon XJna4pEe 1.114.2
+neoforge modonomicon gKKV1fdR 1.114.3
+neoforge modonomicon t3O1EXU4 1.114.4
+neoforge modonomicon lOyr6zzG 1.114.5
+neoforge modonomicon aVyOYQe2 1.115.0
+neoforge modonomicon 50id46pU 1.115.1
+neoforge modonomicon tzOCnNtk 1.116.0
+neoforge modonomicon zDHkhqVx 1.116.1
+neoforge modonomicon L2ibgC4V 1.117.0
+neoforge modonomicon E3mXBz9D 1.117.1
+neoforge modonomicon dVH3KPPg 1.117.2
+neoforge modonomicon AKVhPM1G 1.117.4
+neoforge modonomicon jZBPjMHO 1.118.0
+neoforge modonomicon yK8MScf5 1.119.0
+neoforge modonomicon FJ6rLSTY 1.120.0
+neoforge modonomicon Uw0AZJKz 1.120.1
+neoforge modonomicon u9x9C62x 1.120.2
+neoforge modonomicon wejDIAHy 1.120.3
+neoforge modonomicon jH6bsw4F 1.120.4
+neoforge modonomicon uynKC2G7 1.120.5
+neoforge modonomicon rp08XQsJ 1.120.6
+neoforge modonomicon fbS7CiY6 1.120.7
+neoforge modonomicon buU1Nx5q 1.120.8
+neoforge modonomicon IfWJiNP3 1.121.0
+neoforge modonomicon fGJwJaZu 1.122.0
+neoforge modonomicon OKyLanIn 1.123.0
+neoforge modonomicon B0Pncoub 1.123.1
+neoforge modonomicon RKRESrQl 1.123.2
+neoforge modonomicon xX1jwjiI 1.123.3
+neoforge modonomicon gzucPsJw 1.123.4
+neoforge modonomicon bWLZARYY 1.124.0
+neoforge modonomicon joDGkXo9 1.124.1
+
+# Mowzie's Mobs (mod id mowziesmobs): mowziesmobs.ElokosaLeapGoalMixin and WanderLeapGoalMixin. There is
+# no Elokosa before 1.8.
+neoforge mowzies-mobs pQNTA6mf 1.8
+neoforge mowzies-mobs K4pvUDP4 1.8.1
+neoforge mowzies-mobs xgAXTl17 1.8.2
+
+# Curios: curios.CuriosEventHandlerMixin.
+neoforge curios DWBpfpw1 9.2.0+1.21.1
+neoforge curios yfxrEL4z 9.2.2+1.21.1
+neoforge curios c8YhNFSr 9.2.3+1.21.1
+neoforge curios 7zHR2MbT 9.3.0+1.21.1
+neoforge curios BOIl0oEz 9.3.1+1.21.1
+neoforge curios aOzmr3vR 9.4.0+1.21.1
+neoforge curios 2l5i8Qm7 9.4.1+1.21.1
+neoforge curios 6PllU1Iq 9.4.2+1.21.1
+neoforge curios Z3EsTkg0 9.5.0+1.21.1
+neoforge curios yohfFbgD 9.5.1+1.21.1
+neoforge curios KJsZIQrT 9.6.0+1.21.1
+neoforge curios 8lywiRts 9.6.1+1.21.1
+
+# Create Aeronautics (mod ids simulated, aeronautics and offroad, inside the bundle): every mixin
+# in compat/mixin/simulated, aeronautics and offroad.
+neoforge create-aeronautics HY8u0JqC 1.0.2
+neoforge create-aeronautics FIeWE7UC 1.0.3
+neoforge create-aeronautics trnVk44s 1.1.0
+neoforge create-aeronautics 1sv6OtSz 1.1.3
+neoforge create-aeronautics YhZLrAFC 1.2.1
+neoforge create-aeronautics w7zlLnea 1.3.0
+neoforge create-aeronautics Vzp221Un 1.3.1
+neoforge create-aeronautics 44pLdPGg 1.3.2
+neoforge create-aeronautics demX2roU 1.3.3
+
+# Modern Industrialization (mod id modern_industrialization): modernindustrialization.ChunkPosMultiMapMixin and ChunkEventListenersMixin.
+neoforge modern-industrialization lcMA2BLk 2.5.0
+neoforge modern-industrialization Pn1fyQVz 2.5.1
+neoforge modern-industrialization 3635qlkO 2.5.2
+neoforge modern-industrialization F4wdAfHV 2.5.3
+neoforge modern-industrialization 61jqohIw 2.5.4
+neoforge modern-industrialization 13aV4b1P 2.5.5
+neoforge modern-industrialization E1nD4PKl 2.5.6
+neoforge modern-industrialization s5PDXbfR 2.5.8
+neoforge modern-industrialization GS2X93Dq 2.5.9
+neoforge modern-industrialization HOR1tVas 2.5.10
+neoforge modern-industrialization hN58r67E 2.5.11
+neoforge modern-industrialization xGrDqc07 2.5.12
+neoforge modern-industrialization MGepoMKK 2.5.13
+neoforge modern-industrialization RlOkEiCK 2.5.14
+
+# Immersive Portals for NeoForge (mod id immersive_portals_core, inside the bundle):
+# immersiveportals.PacketRedirectionMixin.
+neoforge immersive-portals-neoforge wYgMWs05 6.0.3
+neoforge immersive-portals-neoforge 1xmqZRlz 6.0.6
+neoforge immersive-portals-neoforge HbBv6YVB 6.0.7

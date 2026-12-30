@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Queue;
@@ -68,6 +69,10 @@ public final class SharedCollections {
 
     public static <E> Set<E> concurrentSet() {
         return ConcurrentHashMap.newKeySet();
+    }
+
+    public static <E> List<E> handoverList() {
+        return new HandoverList<>();
     }
 
     /**

@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSortedSet;
 import it.unimi.dsi.fastutil.objects.AbstractObjectCollection;
 import it.unimi.dsi.fastutil.objects.AbstractObjectSet;
 import it.unimi.dsi.fastutil.objects.ObjectCollection;
@@ -43,6 +44,8 @@ import java.util.stream.Stream;
 // Overrides every method that uses the inherited sections and sectionIds, which stay empty. Mods
 // read the sections field directly, so it holds a ShardedSectionView.
 public final class RegionShardedEntityStorage<T extends EntityAccess> extends EntitySectionStorage<T> {
+
+    private static final double TALL = 1024.0;
 
     private final Class<T> entityClass;
     private final Long2ObjectFunction<Visibility> initialVisibility;
@@ -278,7 +281,7 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
         if (minCellX == maxCellX && minCellZ == maxCellZ) {
             EntitySectionStorage<T> shard = current.get(RegionSectionPos.pack(minCellX, minCellZ));
             if (shard != null) {
-                shard.forEachAccessibleNonEmptySection(boundingBox,
+                this.search(shard, boundingBox,
                     allOwn ? consumer : this.ofCopies(consumer));
             }
             return;
@@ -442,10 +445,57 @@ public final class RegionShardedEntityStorage<T extends EntityAccess> extends En
             boundingBox.maxY,
             Math.min(boundingBox.maxZ,
                 RegionShardBounds.maxQueryBlock(cellZ, this.sectionShift)));
-        shard.forEachAccessibleNonEmptySection(shardBox,
+        this.search(shard, shardBox,
             tracker.allOwn || this.isOwn(RegionSectionPos.pack(cellX, cellZ))
                 ? tracker : this.ofCopies(tracker));
         return tracker.aborted;
+    }
+
+    // Lithium looks up every section height in the box, whether it exists or not. Around an
+    // extremely fast entity those are millions, and past the range of a section key it finds the
+    // same sections again. Tall boxes use vanilla's search instead.
+    private void search(EntitySectionStorage<T> shard, AABB box,
+                        AbortableIterationConsumer<EntitySection<T>> consumer) {
+        if (box.maxY - box.minY <= TALL) {
+            shard.forEachAccessibleNonEmptySection(box, consumer);
+            return;
+        }
+        SectionBox sections = SectionBox.around(box);
+        LongSortedSet ids = accessorOf(shard).tessellate$getSectionIds();
+        for (int x = sections.minX(); x <= sections.maxX(); x++) {
+            LongIterator inColumn = ids.subSet(SectionPos.asLong(x, 0, 0),
+                SectionPos.asLong(x, -1, -1) + 1L).iterator();
+            while (inColumn.hasNext()) {
+                long id = inColumn.nextLong();
+                if (sections.contains(SectionPos.y(id), SectionPos.z(id))
+                        && !goOn(shard.getSection(id), consumer)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static <T extends EntityAccess> boolean goOn(@Nullable EntitySection<T> section,
+            AbortableIterationConsumer<EntitySection<T>> consumer) {
+        return section == null || section.isEmpty() || !section.getStatus().isAccessible()
+            || !consumer.accept(section).shouldAbort();
+    }
+
+    // The sections vanilla searches for entities touching a box.
+    private record SectionBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+
+        static SectionBox around(AABB box) {
+            return new SectionBox(SectionPos.posToSectionCoord(box.minX - 2.0),
+                SectionPos.posToSectionCoord(box.minY - 4.0),
+                SectionPos.posToSectionCoord(box.minZ - 2.0),
+                SectionPos.posToSectionCoord(box.maxX + 2.0),
+                SectionPos.posToSectionCoord(box.maxY),
+                SectionPos.posToSectionCoord(box.maxZ + 2.0));
+        }
+
+        boolean contains(int y, int z) {
+            return y >= this.minY && y <= this.maxY && z >= this.minZ && z <= this.maxZ;
+        }
     }
 
     // When the consumer aborts, a shard stops only its own traversal, so the remaining shards have

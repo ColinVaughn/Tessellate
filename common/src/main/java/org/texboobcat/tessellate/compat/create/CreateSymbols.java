@@ -190,6 +190,10 @@ final class CreateSymbols {
         return CreateHooks.noBlockEntity(level, pos);
     }
 
+    static Object hookNoBlockEntityOfNetwork(Object network, Level level, BlockPos pos) {
+        return CreateHooks.noBlockEntity(network, level, pos);
+    }
+
     static Object hookPresent(Object kineticBlock) {
         return CreateHooks.present(kineticBlock);
     }

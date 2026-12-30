@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -43,12 +44,16 @@ class ModsTomlTest {
     @Test
     void theReleasesVersionIsCheckedForItsModWhateverTheProjectIsCalled() {
         // A Modrinth project slug need not be the mod id, as with create-fabric and create.
-        assertEquals("create", CompatAuditTest.auditedMod("create-fabric", List.of("create")));
-        assertEquals("sable", CompatAuditTest.auditedMod("sable",
+        assertEquals(Set.of("create"),
+            CompatAuditTest.auditedMods("create-fabric", List.of("create")));
+        assertEquals(Set.of("sable"), CompatAuditTest.auditedMods("sable",
             PatchRegistry.all().stream().map(ClassPatch::modId).toList()));
         // Two patched mods in one jar: the project names the one the line is about.
-        assertEquals("create", CompatAuditTest.auditedMod("create",
+        assertEquals(Set.of("create"), CompatAuditTest.auditedMods("create",
             List.of("create", "flywheel")));
+        // A bundle such as Create Aeronautics: its mods share the bundle's version.
+        assertEquals(Set.of("simulated", "aeronautics"), CompatAuditTest.auditedMods(
+            "create-aeronautics", List.of("simulated", "aeronautics", "simulated")));
     }
 
     @Test
