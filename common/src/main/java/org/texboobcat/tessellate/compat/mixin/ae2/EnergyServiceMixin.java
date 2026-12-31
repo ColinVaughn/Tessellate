@@ -26,6 +26,11 @@ import java.util.WeakHashMap;
 @Mixin(targets = "appeng.me.service.EnergyService", remap = false)
 public abstract class EnergyServiceMixin {
 
+    // Storages that left the network, until their node rejoins. Guarded by the lock.
+    @Unique
+    private final Set<Object> tessellate$left = Collections.newSetFromMap(new WeakHashMap<>());
+
+    // Keep this field last: see MixinRulesTest.
     @Unique
     private final EnergyLock tessellate$lock = new EnergyLock();
 
@@ -52,10 +57,6 @@ public abstract class EnergyServiceMixin {
     private void tessellate$refreshAlone(Operation<Void> original) {
         tessellate$change(original::call);
     }
-
-    // Storages that left the network, until their node rejoins. Guarded by the lock.
-    @Unique
-    private final Set<Object> tessellate$left = Collections.newSetFromMap(new WeakHashMap<>());
 
     // A region re-adds a storage once it has energy or room again, which can happen after the main
     // thread removed that storage from the network.

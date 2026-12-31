@@ -1,6 +1,8 @@
 package org.texboobcat.tessellate.neoforge.gametest;
 
 import com.mojang.authlib.GameProfile;
+import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.NonNullList;
 import net.minecraft.gametest.framework.GameTest;
@@ -44,6 +46,7 @@ import org.texboobcat.tessellate.gametest.LongSearchGameTestCases;
 import org.texboobcat.tessellate.gametest.LevelScanGameTestCases;
 import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
 import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
+import org.texboobcat.tessellate.gametest.ParallelTrackingGameTestCases;
 import org.texboobcat.tessellate.gametest.PoiGameTestCases;
 import org.texboobcat.tessellate.gametest.RecipeGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
@@ -162,6 +165,48 @@ public final class RegionalChunkGameTests {
     @GameTest(template = "bastion/blocks/air", batch = "entityTrackingIndex")
     public static void theIndexFollowsEntities(GameTestHelper helper) {
         EntityTrackingGameTestCases.theIndexFollowsEntities(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400,
+        batch = "tracking_clientsKeepUp")
+    public static void clientsKeepUp(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.clientsKeepUp(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400,
+        batch = "tracking_theMainThreadSendsWhatIsShared")
+    public static void theMainThreadSendsWhatIsShared(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.theMainThreadSendsWhatIsShared(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400,
+        batch = "tracking_aCameraEntityIsKnownFirst")
+    public static void aCameraEntityIsKnownFirst(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.aCameraEntityIsKnownFirst(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 400,
+        batch = "tracking_nothingFollowsAPlayerToAnotherLevel")
+    public static void nothingFollowsAPlayerToAnotherLevel(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.nothingFollowsAPlayerToAnotherLevel(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200,
+        batch = "tracking_aBrokenEntityHidesNothingElse")
+    public static void aBrokenEntityHidesNothingElse(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.aBrokenEntityHidesNothingElse(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200,
+        batch = "tracking_itCanBeTurnedOff")
+    public static void itCanBeTurnedOff(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.itCanBeTurnedOff(helper,
             RegionalChunkGameTests::makeNegotiatedMockPlayer);
     }
 
@@ -774,6 +819,11 @@ public final class RegionalChunkGameTests {
     }
 
     private static ServerPlayer makeNegotiatedMockPlayer(ServerLevel level, String name) {
+        return makeNegotiatedMockPlayer(level, name, new ChannelHandlerAdapter() { });
+    }
+
+    private static ServerPlayer makeNegotiatedMockPlayer(ServerLevel level, String name,
+                                   ChannelHandler client) {
         GameProfile profile = new GameProfile(UUID.randomUUID(), name);
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         ServerPlayer player = new ServerPlayer(level.getServer(), level, profile,
@@ -789,7 +839,7 @@ public final class RegionalChunkGameTests {
             }
         };
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(connection);
+        new EmbeddedChannel(client, connection);
         NetworkRegistry.configureMockConnection(connection);
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         return player;

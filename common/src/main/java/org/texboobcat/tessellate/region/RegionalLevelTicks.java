@@ -268,6 +268,8 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
 
     private final LongPredicate tickCheck;
     private final Supplier<ProfilerFiller> profiler;
+    private final Supplier<LevelRegionIndex> levelIndex;
+    private final PhaseStats.Phase phase;
     private final ChildLevelTicks<T> unowned;
     private final Map<Integer, ChildLevelTicks<T>> regions = new ConcurrentHashMap<>();
     private final Map<Long, OwnedContainer<T>> containers = new ConcurrentHashMap<>();
@@ -276,11 +278,14 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
     private boolean containersChanged = true;
     private long topologyVersion = Long.MIN_VALUE;
 
-    public RegionalLevelTicks(LongPredicate tickCheck, Supplier<ProfilerFiller> profiler) {
+    public RegionalLevelTicks(LongPredicate tickCheck, Supplier<ProfilerFiller> profiler,
+                              Supplier<LevelRegionIndex> levelIndex, PhaseStats.Phase phase) {
         // The superclass remains empty. Every public operation below routes to a vanilla child.
         super(tickCheck, profiler);
         this.tickCheck = tickCheck;
         this.profiler = profiler;
+        this.levelIndex = levelIndex;
+        this.phase = phase;
         this.unowned = new ChildLevelTicks<>(tickCheck, profiler, false);
     }
 
@@ -361,8 +366,30 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
             tick.pos(), triggerTick, tick.priority(), tick.subTickOrder());
     }
 
+    // Split up here and not at the level's call, so that what other mods do around it still happens
+    // once. Each region has its own budget, so one that uses it up cannot starve the others.
     @Override
     public void tick(long gameTime, int maxAllowedTicks, BiConsumer<BlockPos, T> ticker) {
+        boolean wholeLevel = Config.scopedScheduledTicks && !RegionWorkers.isWorkerThread()
+            && !LevelRegionIndex.hasBoundRegion() && !LevelRegionIndex.isUnownedTickPass();
+        LevelRegionIndex currentIndex = wholeLevel ? this.levelIndex.get() : null;
+        if (currentIndex == null) {
+            tickActive(gameTime, maxAllowedTicks, ticker);
+        } else {
+            currentIndex.tickScheduled(budget -> tickActive(gameTime, budget, ticker),
+                maxAllowedTicks);
+        }
+    }
+
+    // Returns false if the region had to stop early.
+    private boolean tickActive(long gameTime, int budget, BiConsumer<BlockPos, T> ticker) {
+        PhaseStats.measure(PhaseStats.Phase.SCHEDULED_TICKS,
+            () -> PhaseStats.measure(this.phase, () -> tickChild(gameTime, budget, ticker)));
+        ChildLevelTicks<T> child = activeChild();
+        return child == null || child.finished;
+    }
+
+    private void tickChild(long gameTime, int maxAllowedTicks, BiConsumer<BlockPos, T> ticker) {
         ChildLevelTicks<T> child = activeChild();
         if (child != null) {
             RegionPause.holding(child.lock, () -> child.tick(gameTime, maxAllowedTicks,(pos, type) -> RegionPause.withoutHeldLocks(() -> {
@@ -370,12 +397,6 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
                 return true;
             })));
         }
-    }
-
-    /** Whether the bound region has run all ticks that were due in its latest tick(). */
-    public boolean finishedTick() {
-        ChildLevelTicks<T> child = activeChild();
-        return child == null || child.finished;
     }
 
     @Override

@@ -82,6 +82,7 @@ public final class TessellateFabricConfig {
             bool(config, "regions.parallelTicking", true),
             bool(config, "regions.directWorkerChunkReads", true),
             bool(config, "regions.parallelNaturalSpawning", true),
+            bool(config, "regions.parallelEntityTracking", true),
             bool(config, "regions.asyncRegionLoops", true),
             integer(config, "regions.workerThreads", 0, 0, 64),
             bool(config, "regions.threadLocalRandom", true),

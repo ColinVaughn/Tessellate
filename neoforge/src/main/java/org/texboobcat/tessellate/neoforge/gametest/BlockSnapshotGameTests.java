@@ -100,10 +100,10 @@ public final class BlockSnapshotGameTests {
         long loaded = MainThreadCalls.loadedChunks();
         AtomicBoolean capturing = new AtomicBoolean();
         RegionWorkers.runAllAndWait(List.of(() -> {
-            WorkerBlockSnapshots.setCapturing(level, true);
+            WorkerBlockSnapshots.setCapturing(true);
             level.getBlockState(far);
             capturing.set(WorkerBlockSnapshots.capturing(false));
-            WorkerBlockSnapshots.setCapturing(level, false);
+            WorkerBlockSnapshots.setCapturing(false);
         }, () -> { }));
         helper.assertTrue(MainThreadCalls.loadedChunks() > loaded, "it did not wait");
         helper.assertTrue(capturing.get(), "the placement ended with the wait");

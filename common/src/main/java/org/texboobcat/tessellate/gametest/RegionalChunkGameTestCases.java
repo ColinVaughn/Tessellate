@@ -1524,9 +1524,12 @@ public final class RegionalChunkGameTestCases {
             unloaded.getX(), unloaded.getY(), unloaded.getZ());
         PhaseStats.Snapshot[] before = new PhaseStats.Snapshot[2];
         long[] callbacksAfterFirstPass = new long[1];
+        // Other tests leave events in chunks that no longer tick.
+        int[] left = new int[1];
 
         helper.startSequence()
             .thenExecute(() -> {
+                left[0] = RegionTracker.index(level).blockEvents().pendingCount();
                 level.setBlockAndUpdate(pos, Blocks.SHULKER_BOX.defaultBlockState());
                 level.setBlockAndUpdate(chestPos, Blocks.CHEST.defaultBlockState());
                 level.setBlockAndUpdate(bellPos, Blocks.BELL.defaultBlockState());
@@ -1572,7 +1575,7 @@ public final class RegionalChunkGameTestCases {
                         && packets.mainCalls() - before[1].mainCalls() == 4,
                     "successful block-event packets did not stay on main: " + packets);
                 LevelRegionIndex index = RegionTracker.index(level);
-                helper.assertTrue(index != null && index.blockEvents().pendingCount() == 0,
+                helper.assertTrue(index != null && index.blockEvents().pendingCount() <= left[0],
                     "regional block-event queue did not drain");
 
                 callbacksAfterFirstPass[0] = events.workerCalls() + events.mainCalls();
@@ -1590,22 +1593,23 @@ public final class RegionalChunkGameTestCases {
                         == callbacksAfterFirstPass[0],
                     "clearBlockEvents did not remove the regional event");
                 LevelRegionIndex index = RegionTracker.index(level);
-                helper.assertTrue(index != null && index.blockEvents().pendingCount() == 0,
+                helper.assertTrue(index != null && index.blockEvents().pendingCount() <= left[0],
                     "clearBlockEvents stranded a regional event");
 
                 helper.assertTrue(!level.hasChunkAt(unloaded),
                     "unloaded block-event test position unexpectedly loaded");
+                left[0] = index.blockEvents().pendingCount();
                 level.blockEvent(unloaded, Blocks.SHULKER_BOX, 1, 1);
             })
             .thenExecuteAfter(10, () -> {
                 LevelRegionIndex index = RegionTracker.index(level);
-                helper.assertTrue(index != null && index.blockEvents().pendingCount() == 1,
+                helper.assertTrue(index != null && index.blockEvents().pendingCount() == left[0] + 1,
                     "unloaded block event was not rescheduled");
                 level.clearBlockEvents(unloadedArea);
             })
             .thenExecuteAfter(2, () -> {
                 LevelRegionIndex index = RegionTracker.index(level);
-                helper.assertTrue(index != null && index.blockEvents().pendingCount() == 0,
+                helper.assertTrue(index != null && index.blockEvents().pendingCount() == left[0],
                     "clearing an unloaded block event left it queued");
             })
             .thenSucceed();

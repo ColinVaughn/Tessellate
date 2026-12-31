@@ -21,6 +21,7 @@ public final class PhaseStats {
         ENTITIES("entities"),
         BLOCK_ENTITIES("block-entities"),
         PATHFINDING("pathfinding"),
+        ENTITY_TRACKING("tracking"),
         DEFERRED_COMMITS("deferred-commits"),
         // Time the main thread is blocked on regions.
         REGION_WAITS("region-waits");

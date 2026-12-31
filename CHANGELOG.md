@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.5] - 2026-12-31
+
+### Performance
+- Higher TPS with many players and entities: entity tracking now uses several threads. Turn it off with
+  `regions.parallelEntityTracking` if a mod that hides or disguises entities misbehaves.
+
+### Fixes
+- NeoForge: fixed a crash (`tessellate$lock is null`) when an Applied Energistics 2 network loads.
+- Fixed crashes at startup when another mod redirects the same Minecraft code as Tessellate.
+- Fixed changes that other mods make to entity ticking, scheduled ticks and chunk ticking range being ignored,
+  or running once per region.
+
 ## [1.4.4] - 2026-12-31
 
 ### Fixes

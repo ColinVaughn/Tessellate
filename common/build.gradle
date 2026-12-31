@@ -50,6 +50,10 @@ dependencies {
 }
 
 tasks.named('test', Test) {
+    // MixinRulesTest reads the mixins of every module.
+    inputs.files(rootProject.fileTree(rootProject.projectDir) {
+        include '*/src/main/java/**/*Mixin.java'
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
     useJUnitPlatform {
         excludeTags 'compat-audit'
     }

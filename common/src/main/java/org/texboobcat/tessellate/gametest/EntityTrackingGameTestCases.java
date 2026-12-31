@@ -9,6 +9,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ChunkPos;
+import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.TrackedEntityMap;
 
 import java.util.Set;
@@ -32,26 +33,23 @@ public final class EntityTrackingGameTestCases {
         level.addFreshEntity(stand);
         ServerPlayer player = mockPlayerFactory.apply(level, "test-tracking-player");
         go(level, player, there);
-        boolean[] seen = new boolean[1];
-        boolean[] left = new boolean[1];
-        helper.onEachTick(() -> {
-            if (!seen[0]) {
-                go(level, player, here);
-                seen[0] = sees(level, player, stand);
-            } else if (!left[0]) {
-                go(level, player, there);
-                left[0] = true;
-                helper.assertTrue(!sees(level, player, stand), "still sees what is far away");
-            } else {
-                go(level, player, here);
-                if (sees(level, player, stand)) {
-                    level.getServer().getPlayerList().remove(player);
-                    helper.assertTrue(!sees(level, player, stand), "seen by a player who left");
-                    stand.discard();
-                    helper.succeed();
-                }
-            }
-        });
+        Runnable comeAndSee = () -> {
+            go(level, player, here);
+            helper.assertTrue(sees(level, player, stand), "not seen yet");
+        };
+        helper.startSequence()
+            .thenWaitUntil(comeAndSee)
+            .thenExecute(() -> go(level, player, there))
+            // The look comes in the next tick of the level.
+            .thenExecuteAfter(2, () -> helper.assertTrue(!sees(level, player, stand),
+                "still sees what is far away"))
+            .thenWaitUntil(comeAndSee)
+            .thenExecute(() -> {
+                level.getServer().getPlayerList().remove(player);
+                helper.assertTrue(!sees(level, player, stand), "seen by a player who left");
+                stand.discard();
+            })
+            .thenSucceed();
     }
 
     public static void theIndexFollowsEntities(GameTestHelper helper,
@@ -80,9 +78,12 @@ public final class EntityTrackingGameTestCases {
                 narrowing.afterTick();
                 boolean aside = player.getBlockZ() < here.getZ() + 8;
                 go(level, player, here.offset(FAR, 0, aside ? 16 : 0));
+                helper.assertTrue(narrowing.inTick, "a tick looks at all entities");
+                Config.parallelEntityTracking = false;
+                level.getChunkSource().move(player);
+                Config.parallelEntityTracking = true;
                 narrowing.afterMove();
                 helper.assertTrue(narrowing.inMove, "a player's move looks at all entities");
-                helper.assertTrue(narrowing.inTick, "a tick looks at all entities");
             })
             .thenExecute(() -> {
                 Object entry = map.get(stand.getId());
@@ -138,20 +139,20 @@ public final class EntityTrackingGameTestCases {
         return map.near(player).contains(entry);
     }
 
-    private static TrackedEntityMap tracked(ServerLevel level) {
+    static TrackedEntityMap tracked(ServerLevel level) {
         return ((TrackedEntityMap.Access) level.getChunkSource().chunkMap)
             .tessellate$trackedEntities();
     }
 
     // Entities only appear in sent chunks, and nothing ticks a mock player's connection.
-    private static void go(ServerLevel level, ServerPlayer player, BlockPos pos) {
+    static void go(ServerLevel level, ServerPlayer player, BlockPos pos) {
         player.connection.chunkSender.onChunkBatchReceivedByClient(64.0F);
         player.connection.chunkSender.sendNextChunks(player);
         player.absMoveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 1.5, 0.0F, 0.0F);
         level.getChunkSource().move(player);
     }
 
-    private static boolean sees(ServerLevel level, ServerPlayer player, Entity entity) {
+    static boolean sees(ServerLevel level, ServerPlayer player, Entity entity) {
         Set<?> viewers = ((TrackedEntityMap.Tracked) tracked(level).get(entity.getId()))
             .tessellate$seenBy();
         return viewers.contains(player.connection);

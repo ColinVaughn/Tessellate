@@ -40,6 +40,7 @@ class ConfigTest {
         assertTrue(Config.parallelTicking);
         assertTrue(Config.directWorkerChunkReads);
         assertTrue(Config.parallelNaturalSpawning);
+        assertTrue(Config.parallelEntityTracking);
         assertTrue(Config.asyncRegionLoops);
         assertEquals(0, Config.workerThreads);
         assertTrue(Config.threadLocalRandom);

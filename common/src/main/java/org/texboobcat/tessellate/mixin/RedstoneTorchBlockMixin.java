@@ -2,6 +2,7 @@ package org.texboobcat.tessellate.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
@@ -12,7 +13,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.texboobcat.tessellate.region.DeferredMainThreadWork;
 import org.texboobcat.tessellate.region.MainThreadBoundaries;
 import org.texboobcat.tessellate.region.RegionWorkers;
@@ -27,12 +27,14 @@ public abstract class RedstoneTorchBlockMixin {
 
     // Lock only history access. Holding this lock during setBlock/neighbor callbacks could
     // deadlock a main-thread chunk lease against a worker waiting to tick another torch.
-    @Redirect(method = "tick", at = @At(value = "INVOKE",
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE",
         target = "Ljava/util/Map;get(Ljava/lang/Object;)Ljava/lang/Object;"))
     private Object tessellate$pruneHistory(Map<BlockGetter, List<RedstoneTorchBlock.Toggle>> history,
-                                          Object key) {
+                                          Object key, Operation<Object> original) {
         synchronized (RECENT_TOGGLES) {
-            List<RedstoneTorchBlock.Toggle> toggles = history.get(key);
+            @SuppressWarnings("unchecked")
+            List<RedstoneTorchBlock.Toggle> toggles =
+                (List<RedstoneTorchBlock.Toggle>) original.call(history, key);
             long now = ((Level) key).getGameTime();
             int expired = 0;
             while (toggles != null && expired < toggles.size()
@@ -55,15 +57,16 @@ public abstract class RedstoneTorchBlockMixin {
         }
     }
 
-    @Redirect(method = "tick", at = @At(value = "INVOKE",
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/server/level/ServerLevel;levelEvent(ILnet/minecraft/core/BlockPos;I)V"))
-    private void tessellate$sendBurnoutEvent(ServerLevel level, int event, BlockPos pos, int data) {
+    private void tessellate$sendBurnoutEvent(ServerLevel level, int event, BlockPos pos, int data,
+                                             Operation<Void> original) {
         if (RegionWorkers.isWorkerThread()) {
             BlockPos target = pos.immutable();
             DeferredMainThreadWork.defer(MainThreadBoundaries.Boundary.CHUNK_PLAYER_BROADCASTS,
-                () -> level.levelEvent(event, target, data));
+                () -> original.call(level, event, target, data));
         } else {
-            level.levelEvent(event, pos, data);
+            original.call(level, event, pos, data);
         }
     }
 

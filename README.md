@@ -237,6 +237,7 @@ The config file is `config/tessellate-common.toml`.
 | `regions.asyncRegionLoops` | `true` | Let a region's tick take longer than one server tick. Off, the whole server waits for the slowest region. |
 | `regions.directWorkerChunkReads` | `true` | Read loaded chunks on workers directly, without other mods' chunk-load hooks. |
 | `regions.parallelNaturalSpawning` | `true` | Run each region's spawn searches on its worker. |
+| `regions.parallelEntityTracking` | `true` | Check which players see which entities, and send entity changes, on workers. |
 | `regions.shardEntityStorage` | `true` | Split entity storage by grid cell. Needed for `parallelTicking`. |
 | `regions.scopedScheduledTicks` | `true` | One block and fluid tick scheduler per region. Off uses a single serial one. |
 | `regions.scopedBlockEvents` | `true` | One block event queue per region. Off uses a single serial one. |

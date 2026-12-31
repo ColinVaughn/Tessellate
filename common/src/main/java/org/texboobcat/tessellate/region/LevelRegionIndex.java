@@ -37,7 +37,6 @@ public final class LevelRegionIndex implements RegionizerListener {
     // Methods added to Level by LevelMixin.
     public interface RegionalLevelAccess {
         void tessellate$leasePos(BlockPos pos);
-        void tessellate$runVanillaBlockEntityPass();
         Int2ObjectMap<List<TickingBlockEntity>> tessellate$prepareRegionalBlockEntities(
             LevelRegionIndex index);
         // Adds the block entities registered since tessellate$prepareRegionalBlockEntities.
@@ -312,9 +311,13 @@ public final class LevelRegionIndex implements RegionizerListener {
             && RegionWorkers.isRunning();
     }
 
-    // Both return whether they got to the end of their queue.
-    public void captureScheduledDrain(IntPredicate body, int fullBudget) {
-        this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
+    // The body takes a budget and returns false if the region had to stop early.
+    public void tickScheduled(IntPredicate body, int fullBudget) {
+        if (usesFullRegionTick()) {
+            this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
+        } else {
+            runPerRegionThenUnbound(body::test, fullBudget);
+        }
     }
 
     public void captureBlockEventDrain(BooleanSupplier body) {
