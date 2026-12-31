@@ -186,6 +186,13 @@ public final class TessellateNeoForgeConfig {
             "the current reservation and permanently falls back to serial ticking.")
         .define("regions.parallelNaturalSpawning", true);
 
+    private static final ModConfigSpec.BooleanValue PARALLEL_ENTITY_TRACKING = BUILDER
+        .comment(
+            "Check which players see which entities, and send entity changes, on the workers.",
+            "Mods are still told on the main thread when a player starts or stops seeing an entity.",
+            "Turn this off if a mod that hides or disguises entities misbehaves.")
+        .define("regions.parallelEntityTracking", true);
+
     private static final ModConfigSpec.BooleanValue ASYNC_REGION_LOOPS = BUILDER
         .comment(
             "Let a region's tick take longer than one server tick, so that a slow region only slows",
@@ -339,7 +346,8 @@ public final class TessellateNeoForgeConfig {
             REGION_BUDGET_MILLIS.get(), TARGET_TICK_MILLIS.get(), MIN_THROTTLE_MILLIS.get(),
             MAX_TICK_DIVISOR.get(), SHARD_ENTITY_STORAGE.get(), ASSERT_SHARD_OWNERSHIP.get(),
             PARALLEL_TICKING.get(), DIRECT_WORKER_CHUNK_READS.get(),
-            PARALLEL_NATURAL_SPAWNING.get(), ASYNC_REGION_LOOPS.get(), WORKER_THREADS.get(),
+            PARALLEL_NATURAL_SPAWNING.get(), PARALLEL_ENTITY_TRACKING.get(),
+            ASYNC_REGION_LOOPS.get(), WORKER_THREADS.get(),
             THREAD_LOCAL_RANDOM.get(), SERIALIZE_ENTITY_TICKS.get(),
             MAIN_THREAD_ENTITIES.get().stream().map(String::valueOf).toList(),
             MAIN_THREAD_BLOCK_ENTITIES.get().stream().map(String::valueOf).toList(),

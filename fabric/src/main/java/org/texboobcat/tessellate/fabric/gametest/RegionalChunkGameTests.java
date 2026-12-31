@@ -1,6 +1,8 @@
 package org.texboobcat.tessellate.fabric.gametest;
 
 import com.mojang.authlib.GameProfile;
+import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.gametest.framework.GameTest;
@@ -19,6 +21,7 @@ import org.texboobcat.tessellate.gametest.LongSearchGameTestCases;
 import org.texboobcat.tessellate.gametest.LevelScanGameTestCases;
 import org.texboobcat.tessellate.gametest.PeriodicTurnGameTestCases;
 import org.texboobcat.tessellate.gametest.PlayerFileGameTestCases;
+import org.texboobcat.tessellate.gametest.ParallelTrackingGameTestCases;
 import org.texboobcat.tessellate.gametest.PoiGameTestCases;
 import org.texboobcat.tessellate.gametest.RecipeGameTestCases;
 import org.texboobcat.tessellate.gametest.RegionalChunkGameTestCases;
@@ -118,6 +121,41 @@ public final class RegionalChunkGameTests {
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, batch = "entityTrackingIndex")
     public void theIndexFollowsEntities(GameTestHelper helper) {
         EntityTrackingGameTestCases.theIndexFollowsEntities(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400,
+        batch = "tracking_clientsKeepUp")
+    public void clientsKeepUp(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.clientsKeepUp(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400,
+        batch = "tracking_theMainThreadSendsWhatIsShared")
+    public void theMainThreadSendsWhatIsShared(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.theMainThreadSendsWhatIsShared(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400,
+        batch = "tracking_aCameraEntityIsKnownFirst")
+    public void aCameraEntityIsKnownFirst(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.aCameraEntityIsKnownFirst(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 400,
+        batch = "tracking_nothingFollowsAPlayerToAnotherLevel")
+    public void nothingFollowsAPlayerToAnotherLevel(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.nothingFollowsAPlayerToAnotherLevel(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200,
+        batch = "tracking_itCanBeTurnedOff")
+    public void itCanBeTurnedOff(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.itCanBeTurnedOff(helper,
             RegionalChunkGameTests::makeMockPlayer);
     }
 
@@ -666,6 +704,11 @@ public final class RegionalChunkGameTests {
     }
 
     private static ServerPlayer makeMockPlayer(ServerLevel level, String name) {
+        return makeMockPlayer(level, name, new ChannelHandlerAdapter() { });
+    }
+
+    private static ServerPlayer makeMockPlayer(ServerLevel level, String name,
+                                   ChannelHandler client) {
         GameProfile profile = new GameProfile(UUID.randomUUID(), name);
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         ServerPlayer player = new ServerPlayer(level.getServer(), level, profile,
@@ -681,7 +724,7 @@ public final class RegionalChunkGameTests {
             }
         };
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(connection);
+        new EmbeddedChannel(client, connection);
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         return player;
     }

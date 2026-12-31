@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ObjectIterators;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.server.level.ChunkTrackingView;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerPlayerConnection;
@@ -19,6 +20,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * {@code ChunkMap.entityMap}, extended to find the entities near a player.
@@ -38,12 +40,16 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
     public interface Tracked {
         Entity tessellate$entity();
 
+        ServerEntity tessellate$serverEntity();
+
         Set<ServerPlayerConnection> tessellate$seenBy();
 
         // Much faster than looking the entity up in the map.
         boolean tessellate$isTracked();
 
         void tessellate$setTracked(boolean tracked);
+
+        void tessellate$updatePlayer(ServerPlayer player);
     }
 
     // Chunks whose entities players can see from elsewhere in the level.
@@ -67,11 +73,20 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
     // Whether vanilla's loop reports entity moves. If another mod replaces that loop, positions
     // here are unknown.
     private volatile boolean followed;
-    // Main thread only.
-    private long narrowed;
+    private final LongAdder narrowed = new LongAdder();
+    private final EntityTracking tracking;
 
     public TrackedEntityMap(ServerLevel level) {
         this.level = level;
+        this.tracking = new EntityTracking(this, level);
+    }
+
+    public EntityTracking tracking() {
+        return this.tracking;
+    }
+
+    boolean isFollowed() {
+        return this.followed;
     }
 
     /** For mods with their own rules for who sees an entity. */
@@ -117,11 +132,16 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
     }
 
     private void forget(Object tracked) {
-        ((Tracked) tracked).tessellate$setTracked(false);
-        this.index.remove(tracked);
-        if (((Tracked) tracked).tessellate$entity() instanceof ServerPlayer player
-            && player.connection != null) {
-            this.fullLooks.forget(player.connection);
+        // Not while moved() is about to put it back.
+        synchronized (this.index) {
+            ((Tracked) tracked).tessellate$setTracked(false);
+            this.index.remove(tracked);
+        }
+        if (((Tracked) tracked).tessellate$entity() instanceof ServerPlayer player) {
+            this.tracking.forget(player);
+            if (player.connection != null) {
+                this.fullLooks.forget(player.connection);
+            }
         }
     }
 
@@ -157,14 +177,14 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
             || this.fullLooks.isDue(player.connection, player.server.getTickCount())) {
             return null;
         }
-        this.narrowed++;
+        this.narrowed.increment();
         return new StillTracked(this.index.near(player.connection, own, view.center().x,
             view.center().z, view.viewDistance() + VIEW_MARGIN));
     }
 
     /** How many looks were narrowed. For tests. */
     public long narrowed() {
-        return this.narrowed;
+        return this.narrowed.sum();
     }
 
     /** Null if all entities have to be checked. */
@@ -206,6 +226,11 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
         return new SeenBy(tracked);
     }
 
+    /** Whether a set of viewers can be asked without changing it. See {@link EntityTracking}. */
+    static boolean takesNotes(Set<ServerPlayerConnection> seenBy) {
+        return seenBy instanceof SeenBy;
+    }
+
     private final class SeenBy extends AbstractSet<ServerPlayerConnection> {
         private final Object tracked;
         private final Set<ServerPlayerConnection> players = ConcurrentHashMap.newKeySet();
@@ -216,7 +241,8 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
 
         @Override
         public boolean add(ServerPlayerConnection player) {
-            if (this.players.contains(player)) {
+            if (this.players.contains(player)
+                || EntityTracking.note((Tracked) this.tracked, player.getPlayer())) {
                 return false;
             }
             // Atomic, as the main thread and a region can do this at once.
@@ -228,7 +254,8 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
 
         @Override
         public boolean remove(Object player) {
-            if (!this.players.contains(player)) {
+            if (!this.players.contains(player) || player instanceof ServerPlayerConnection viewer
+                && EntityTracking.note((Tracked) this.tracked, viewer.getPlayer())) {
                 return false;
             }
             synchronized (index) {

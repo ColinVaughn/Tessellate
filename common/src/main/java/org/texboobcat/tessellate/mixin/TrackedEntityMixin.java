@@ -1,6 +1,8 @@
 package org.texboobcat.tessellate.mixin;
 
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerEntity;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerPlayerConnection;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Final;
@@ -29,6 +31,13 @@ public abstract class TrackedEntityMixin implements TrackedEntityMap.Tracked {
     @Mutable
     private Set<ServerPlayerConnection> seenBy;
 
+    @Shadow
+    @Final
+    ServerEntity serverEntity;
+
+    @Shadow
+    public abstract void updatePlayer(ServerPlayer player);
+
     @Unique
     private volatile boolean tessellate$tracked;
 
@@ -56,5 +65,15 @@ public abstract class TrackedEntityMixin implements TrackedEntityMap.Tracked {
     @Override
     public void tessellate$setTracked(boolean tracked) {
         this.tessellate$tracked = tracked;
+    }
+
+    @Override
+    public ServerEntity tessellate$serverEntity() {
+        return this.serverEntity;
+    }
+
+    @Override
+    public void tessellate$updatePlayer(ServerPlayer player) {
+        updatePlayer(player);
     }
 }

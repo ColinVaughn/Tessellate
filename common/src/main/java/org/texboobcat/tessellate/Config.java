@@ -30,7 +30,7 @@ public final class Config {
         true, 2, 2, 200,
         true, true, true, true,
         true, 25.0, 45.0, 2.0, 16,
-        true, false, true, true, true, true,
+        true, false, true, true, true, true, true,
         0, true, false, DEFAULT_MAIN_THREAD_ENTITIES, List.of(), false, false, false, false);
 
     public static boolean regionsEnabled;
@@ -51,6 +51,7 @@ public final class Config {
     public static boolean parallelTicking;
     public static boolean directWorkerChunkReads;
     public static boolean parallelNaturalSpawning;
+    public static boolean parallelEntityTracking;
     public static boolean asyncRegionLoops;
     public static int workerThreads;
     public static boolean threadLocalRandom;
@@ -124,6 +125,7 @@ public final class Config {
         parallelTicking = values.parallelTicking();
         directWorkerChunkReads = values.directWorkerChunkReads();
         parallelNaturalSpawning = values.parallelNaturalSpawning();
+        parallelEntityTracking = values.parallelEntityTracking();
         asyncRegionLoops = values.asyncRegionLoops();
         workerThreads = values.workerThreads();
         threadLocalRandom = values.threadLocalRandom();
@@ -146,7 +148,8 @@ public final class Config {
                          double minThrottleMillis, int maxTickDivisor,
                          boolean shardEntityStorage, boolean assertShardOwnership,
                          boolean parallelTicking, boolean directWorkerChunkReads,
-                         boolean parallelNaturalSpawning, boolean asyncRegionLoops,
+                         boolean parallelNaturalSpawning, boolean parallelEntityTracking,
+                         boolean asyncRegionLoops,
                          int workerThreads, boolean threadLocalRandom,
                          boolean serializeEntityTicks,
                          List<String> mainThreadEntities, List<String> mainThreadBlockEntities,

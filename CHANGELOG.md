@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Performance
+- Entity tracking (which players see which entities, and sending entity changes) now runs on workers. Turn it off
+  with `regions.parallelEntityTracking`.
+
 ### Fixes
 - Fixed crashes at startup when another mod redirects the same Minecraft code as Tessellate.
 - Fixed changes that other mods make to entity ticking, scheduled ticks and chunk ticking range being ignored,
