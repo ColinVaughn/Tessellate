@@ -1,6 +1,5 @@
 package org.texboobcat.tessellate.neoforge;
 
-import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import org.texboobcat.tessellate.region.RegionWorkers;
 
@@ -43,19 +42,21 @@ public final class WorkerBlockSnapshots {
         return RegionWorkers.isWorkerThread() ? OWN.get().captured : levelCaptured;
     }
 
-    public static void setCapturing(Level level, boolean capturing) {
-        if (RegionWorkers.isWorkerThread()) {
-            OWN.get().capturing = capturing;
-        } else {
-            level.captureBlockSnapshots = capturing;
+    /** False off a worker, where the level's own field is to be set. */
+    public static boolean setCapturing(boolean capturing) {
+        if (!RegionWorkers.isWorkerThread()) {
+            return false;
         }
+        OWN.get().capturing = capturing;
+        return true;
     }
 
-    public static void setRestoring(Level level, boolean restoring) {
-        if (RegionWorkers.isWorkerThread()) {
-            OWN.get().restoring = restoring;
-        } else {
-            level.restoringBlockSnapshots = restoring;
+    /** As {@link #setCapturing}. */
+    public static boolean setRestoring(boolean restoring) {
+        if (!RegionWorkers.isWorkerThread()) {
+            return false;
         }
+        OWN.get().restoring = restoring;
+        return true;
     }
 }

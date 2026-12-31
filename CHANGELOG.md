@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- Fixed crashes at startup when another mod redirects the same Minecraft code as Tessellate.
+
 ## [1.4.4] - 2026-12-31
 
 ### Fixes

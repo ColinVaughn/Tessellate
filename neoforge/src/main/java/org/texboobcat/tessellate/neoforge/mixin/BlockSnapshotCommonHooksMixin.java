@@ -1,13 +1,13 @@
 package org.texboobcat.tessellate.neoforge.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.CommonHooks;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.texboobcat.tessellate.neoforge.WorkerBlockSnapshots;
 
 import java.util.ArrayList;
@@ -16,18 +16,18 @@ import java.util.ArrayList;
 @Mixin(value = CommonHooks.class, remap = false)
 public abstract class BlockSnapshotCommonHooksMixin {
 
-    @Redirect(method = "onPlaceItemIntoWorld",
+    @WrapWithCondition(method = "onPlaceItemIntoWorld",
         at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD,
             target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"))
-    private static void tessellate$setCapturing(Level level, boolean value) {
-        WorkerBlockSnapshots.setCapturing(level, value);
+    private static boolean tessellate$setCapturing(Level level, boolean value) {
+        return !WorkerBlockSnapshots.setCapturing(value);
     }
 
-    @Redirect(method = "onPlaceItemIntoWorld",
+    @WrapWithCondition(method = "onPlaceItemIntoWorld",
         at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD,
             target = "Lnet/minecraft/world/level/Level;restoringBlockSnapshots:Z"))
-    private static void tessellate$setRestoring(Level level, boolean value) {
-        WorkerBlockSnapshots.setRestoring(level, value);
+    private static boolean tessellate$setRestoring(Level level, boolean value) {
+        return !WorkerBlockSnapshots.setRestoring(value);
     }
 
     @ModifyExpressionValue(method = "onPlaceItemIntoWorld",

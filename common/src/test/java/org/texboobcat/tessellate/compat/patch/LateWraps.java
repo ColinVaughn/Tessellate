@@ -70,6 +70,10 @@ public final class LateWraps {
             if (!pick.types.equals(types(pick.insn))) {
                 return "an instruction has the types " + types(pick.insn) + ":" + where;
             }
+            // @WrapOperation, @ModifyReceiver and @WrapWithCondition all go by the opcode.
+            if (pick.redirected && pick.insn.getOpcode() == Opcodes.INVOKESTATIC) {
+                return "a call of another mod's redirect became static:" + where;
+            }
         }
         return null;
     }

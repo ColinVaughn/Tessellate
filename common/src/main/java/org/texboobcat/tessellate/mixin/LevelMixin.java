@@ -25,7 +25,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.texboobcat.tessellate.Config;
@@ -52,7 +51,7 @@ import java.util.function.Supplier;
 // thread, ticks each region's share on its worker, and removes the finished tickers once every
 // claimed region is done.
 //
-// The serial redirect replaces only vanilla's iterator, to stay clear of Lithium's
+// The serial path wraps only vanilla's iterator, to stay clear of Lithium's
 // shouldTickBlocksAt redirects. The parallel path makes that loaded-chunk check itself and accepts
 // the null position of Lithium's sleeping tickers.
 @Mixin(Level.class)
@@ -91,9 +90,6 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
 
     @Unique
     private final AtomicLong tessellate$subTickCount = new AtomicLong();
-
-    @Shadow
-    protected abstract void tickBlockEntities();
 
     // Level.random is a LegacyRandomSource, which is not thread-safe, and region workers draw from
     // it constantly. The field is swapped because vanilla and mods read it directly.
@@ -174,19 +170,20 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
 
     // hasChunkAt checks tickets, which can precede FULL availability. Probe both comparator
     // reads without loading, including the unguarded read behind a conductor.
-    @Redirect(
+    @WrapOperation(
         method = "updateNeighbourForOutputSignal",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)"
                 + "Lnet/minecraft/world/level/block/state/BlockState;"))
-    private BlockState tessellate$skipUnloadedOutputSignalChunk(Level level, BlockPos pos) {
+    private BlockState tessellate$skipUnloadedOutputSignalChunk(Level level, BlockPos pos,
+            Operation<BlockState> original) {
         if (!RegionWorkers.isWorkerThread()) {
-            return level.getBlockState(pos);
+            return original.call(level, pos);
         }
         ChunkAccess chunk = level.getChunkSource().getChunk(
             pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, false);
-        return chunk == null ? Blocks.VOID_AIR.defaultBlockState() : chunk.getBlockState(pos);
+        return chunk == null ? Blocks.VOID_AIR.defaultBlockState() : original.call(level, pos);
     }
 
     // Answer before ServerChunkCache so compatibility mods cannot wrap an already-loaded worker
@@ -289,11 +286,6 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
                     pos.getX() >> 4, pos.getZ() >> 4));
             }
         }
-    }
-
-    @Override
-    public void tessellate$runVanillaBlockEntityPass() {
-        PhaseStats.measure(PhaseStats.Phase.BLOCK_ENTITIES, this::tickBlockEntities);
     }
 
     @Override
@@ -423,12 +415,13 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
             (net.minecraft.world.level.Level) (Object) this, maxChained);
     }
 
-    @Redirect(
+    @WrapOperation(
         method = "tickBlockEntities",
         at = @At(
             value = "INVOKE",
             target = "Ljava/util/List;iterator()Ljava/util/Iterator;"))
-    private Iterator<TickingBlockEntity> tessellate$orderTickersByRegion(List<TickingBlockEntity> tickers) {
+    private Iterator<TickingBlockEntity> tessellate$orderTickersByRegion(List<TickingBlockEntity> tickers,
+            Operation<Iterator<TickingBlockEntity>> original) {
         if (Config.regionsEnabled && Config.scopedBlockEntityTicking
             && (Object) this instanceof ServerLevel serverLevel) {
             LevelRegionIndex index = RegionTracker.index(serverLevel);
@@ -436,6 +429,6 @@ public abstract class LevelMixin implements LevelRegionIndex.RegionalLevelAccess
                 return index.blockEntities().order(tickers);
             }
         }
-        return tickers.iterator();
+        return original.call(tickers);
     }
 }
