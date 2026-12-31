@@ -7,6 +7,7 @@
   with `regions.parallelEntityTracking`.
 
 ### Fixes
+- NeoForge: fixed a crash (`tessellate$lock is null`) when an Applied Energistics 2 network loads.
 - Fixed crashes at startup when another mod redirects the same Minecraft code as Tessellate.
 - Fixed changes that other mods make to entity ticking, scheduled ticks and chunk ticking range being ignored,
   or running once per region.
