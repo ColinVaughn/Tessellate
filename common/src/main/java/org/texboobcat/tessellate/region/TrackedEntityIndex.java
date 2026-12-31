@@ -27,7 +27,6 @@ public final class TrackedEntityIndex<T> {
     private static final long NONE = Long.MIN_VALUE;
     private static final long EVERYWHERE = Long.MIN_VALUE + 1;
 
-    // Workers search for several players at once.
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private final Long2ObjectOpenHashMap<Set<T>> cells = new Long2ObjectOpenHashMap<>();
     private final Reference2LongOpenHashMap<T> cellOf = new Reference2LongOpenHashMap<>();
@@ -152,7 +151,6 @@ public final class TrackedEntityIndex<T> {
         }
     }
 
-    // For tests.
     boolean isEmpty() {
         return this.cells.isEmpty() && this.cellOf.isEmpty() && this.seen.isEmpty();
     }

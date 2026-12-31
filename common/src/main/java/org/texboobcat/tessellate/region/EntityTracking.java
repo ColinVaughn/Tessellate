@@ -24,29 +24,23 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 
 /**
- * Shares the entity tracking of a level with the workers, while the main thread waits in
- * {@code ChunkMap.tick}. Regions cannot do it alone, because players see entities of other regions.
- *
- * <ol>
- * <li>Workers look which entities the players that moved start or stop seeing, and only note it.
- * <li>The main thread applies the notes, so mods are told there.
- * <li>Vanilla's loop runs, but its sends are collected. Then the workers send. Only one thread sends
- * for an entity, so its packets stay in order.
- * </ol>
+ * Entity tracking of a level, shared with the workers while the main thread waits in
+ * {@code ChunkMap.tick}. Not part of a region's tick, as players see entities of other regions.
+ * Workers only note who starts or stops seeing what; the main thread applies it, where mods expect
+ * their events. One worker sends all changes of an entity, so its packets stay in order.
  */
 public final class EntityTracking {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** Entities that a worker takes at least. Fewer are done before another one wakes up. */
+    // Smaller parts finish before a worker would wake up for them.
     public static final int SMALLEST_PART = 64;
-    // Entities differ a lot in cost, so faster workers take more parts.
     private static final int PARTS_PER_WORKER = 4;
 
     private record Pair(TrackedEntityMap.Tracked tracked, ServerPlayer player) {
     }
 
-    // What this thread has noted. Null if changes to who sees what take effect.
+    // Null unless this thread only looks.
     private static final ThreadLocal<List<Pair>> NOTES = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> SENDING = ThreadLocal.withInitial(() -> false);
     private static final LongAdder LOOKS_BY_WORKERS = new LongAdder();
@@ -55,10 +49,10 @@ public final class EntityTracking {
 
     private final TrackedEntityMap map;
     private final ServerLevel level;
-    // All below is for the main thread only.
+    // Main thread only from here.
     private final Set<ServerPlayer> moved = new ReferenceLinkedOpenHashSet<>();
     private final List<ServerEntity> senders = new ArrayList<>();
-    // Each its own, as other mods that wrap the same call may have bound something to it.
+    // One per sender: other mods that wrap the call may have bound values to theirs.
     private final List<Operation<Void>> sends = new ArrayList<>();
     private boolean collecting;
 
@@ -67,7 +61,6 @@ public final class EntityTracking {
         this.level = level;
     }
 
-    /** For mods with their own entity tracking. */
     public static void disallow() {
         allowed = false;
     }
@@ -76,7 +69,7 @@ public final class EntityTracking {
         return allowed && Config.parallelEntityTracking && RegionWorkers.isRunning();
     }
 
-    /** Whether to skip the look at all entities that vanilla takes when a player moves. */
+    /** Returns false if vanilla has to look right away. */
     public boolean lookLater(ServerPlayer player) {
         // The client ignores a camera entity it does not know, so spectators cannot wait.
         if (!isOn() || !this.map.isFollowed() || !this.level.getServer().isSameThread()
@@ -87,7 +80,7 @@ public final class EntityTracking {
         return true;
     }
 
-    // Moving to another level keeps the player, and respawning keeps the connection.
+    // Changing levels keeps the player object, and respawning keeps the connection.
     private boolean isTrackedHere(ServerPlayer player) {
         return !player.isRemoved() && player.level() == this.level && player.connection != null
             && this.map.get(player.getId()) instanceof TrackedEntityMap.Tracked own
@@ -98,7 +91,6 @@ public final class EntityTracking {
         this.moved.remove(player);
     }
 
-    /** Looks for the players that have moved since the last tick. */
     public void look() {
         if (this.moved.isEmpty()) {
             return;
@@ -139,7 +131,7 @@ public final class EntityTracking {
         }
     }
 
-    // As vanilla does in ChunkMap.move.
+    // The same pairs as in ChunkMap.move.
     private void forEachPair(ServerPlayer player, ObjectCollection<Object> entities,
                              Consumer<Pair> action) {
         for (Object entity : entities) {
@@ -152,7 +144,7 @@ public final class EntityTracking {
         }
     }
 
-    // Vanilla's own check, for the mods that change it. The set of viewers takes the notes.
+    // Calls vanilla's check, so that mods can change it. The set of viewers takes the notes.
     private static void look(Pair pair) {
         if (TrackedEntityMap.takesNotes(pair.tracked().tessellate$seenBy())
             && !MainThreadTypes.requiresEntity(pair.tracked().tessellate$entity().getType())) {
@@ -162,7 +154,7 @@ public final class EntityTracking {
         }
     }
 
-    /** Returns whether this thread only looks. The viewers must not change then. */
+    /** Returns true if the viewers must not change, as this thread only looks. */
     static boolean note(TrackedEntityMap.Tracked tracked, ServerPlayer player) {
         List<Pair> notes = NOTES.get();
         if (notes == null) {
@@ -178,7 +170,7 @@ public final class EntityTracking {
             try {
                 pair.tracked().tessellate$updatePlayer(pair.player());
             } catch (RuntimeException failure) {
-                // As vanilla does, which looks while it handles the packet of the move.
+                // Vanilla looks while it handles a packet, where errors are only logged.
                 LOGGER.error("tessellate: could not update whether {} sees {}, suppressing error",
                     pair.player(), pair.tracked().tessellate$entity(), failure);
             }
@@ -189,7 +181,6 @@ public final class EntityTracking {
         this.collecting = isOn();
     }
 
-    /** Runs or keeps a call to {@link ServerEntity#sendChanges}. */
     public void send(ServerEntity sender, Operation<Void> send) {
         if (this.collecting) {
             this.senders.add(sender);
@@ -206,7 +197,7 @@ public final class EntityTracking {
             || entity instanceof ThrownTrident || MainThreadTypes.requiresEntity(entity.getType())) {
             return true;
         }
-        // Vanilla teleports players that got off.
+        // sendChanges teleports players that got off.
         for (Entity passenger : sender.tessellate$lastPassengers()) {
             if (passenger instanceof ServerPlayer) {
                 return true;
@@ -215,7 +206,6 @@ public final class EntityTracking {
         return false;
     }
 
-    /** Sends what was collected, or drops it if the tick failed. */
     public void endSends(boolean failed) {
         this.collecting = false;
         try {
@@ -256,7 +246,7 @@ public final class EntityTracking {
         SENDING.set(true);
         try {
             for (int i = from; i < to; i++) {
-                // Asked here, as it reads much of what the send needs next.
+                // Slow on the main thread: it reads memory of every entity.
                 if (needsMainThread((ServerEntityAccessor) this.senders.get(i))) {
                     forMainThread.add(i);
                 } else {
@@ -280,17 +270,16 @@ public final class EntityTracking {
         }
     }
 
-    /** Whether this worker sends for the main thread, which sends all packets of a tick at once. */
     public static boolean isSending() {
         return SENDING.get();
     }
 
-    /** For tests: players that workers looked for. */
+    /** For tests. */
     public static long looksByWorkers() {
         return LOOKS_BY_WORKERS.sum();
     }
 
-    /** For tests: entities that workers sent the changes of. */
+    /** For tests. */
     public static long sendsByWorkers() {
         return SENDS_BY_WORKERS.sum();
     }

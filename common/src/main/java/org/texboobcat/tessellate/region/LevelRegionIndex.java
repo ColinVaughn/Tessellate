@@ -311,10 +311,7 @@ public final class LevelRegionIndex implements RegionizerListener {
             && RegionWorkers.isRunning();
     }
 
-    /**
-     * Runs {@code body} for each region and for the chunks without one, now or on the workers later
-     * in this tick. It takes a budget, and returns false if the region had to stop early.
-     */
+    // The body takes a budget and returns false if the region had to stop early.
     public void tickScheduled(IntPredicate body, int fullBudget) {
         if (usesFullRegionTick()) {
             this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
@@ -323,7 +320,6 @@ public final class LevelRegionIndex implements RegionizerListener {
         }
     }
 
-    // The body returns whether it got to the end of its queue.
     public void captureBlockEventDrain(BooleanSupplier body) {
         this.blockEventDrain = body;
     }

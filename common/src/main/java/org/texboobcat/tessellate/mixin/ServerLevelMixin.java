@@ -247,8 +247,7 @@ public abstract class ServerLevelMixin {
         }
     }
 
-    // RegionalLevelTicks splits itself up. This is for vanilla's, when the level was made with
-    // regions off, and for another mod's.
+    // For vanilla's or another mod's LevelTicks. RegionalLevelTicks splits itself up.
     @SuppressWarnings({"rawtypes", "unchecked"})
     @WrapOperation(
         method = "tick",

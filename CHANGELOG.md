@@ -1,10 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [1.4.5] - 2026-12-31
 
 ### Performance
-- Entity tracking (which players see which entities, and sending entity changes) now runs on workers. Turn it off
-  with `regions.parallelEntityTracking`.
+- Higher TPS with many players and entities: entity tracking now uses several threads. Turn it off with
+  `regions.parallelEntityTracking` if a mod that hides or disguises entities misbehaves.
 
 ### Fixes
 - NeoForge: fixed a crash (`tessellate$lock is null`) when an Applied Energistics 2 network loads.

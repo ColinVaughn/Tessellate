@@ -30,7 +30,7 @@ public abstract class EnergyServiceMixin {
     @Unique
     private final Set<Object> tessellate$left = Collections.newSetFromMap(new WeakHashMap<>());
 
-    // Has to be the last field: see MixinRulesTest.
+    // Keep this field last: see MixinRulesTest.
     @Unique
     private final EnergyLock tessellate$lock = new EnergyLock();
 

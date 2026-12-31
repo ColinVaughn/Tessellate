@@ -6,8 +6,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.texboobcat.tessellate.region.EntityTracking;
 
-// Vanilla flushes the packets of the main thread once, at the end of the tick. Workers that send for
-// it would flush each on its own. Not required, because network mods replace this.
+// Vanilla flushes packets from other threads one by one, but those of the main thread once per tick.
+// Not required, as network mods replace this.
 @Mixin(ServerCommonPacketListenerImpl.class)
 public abstract class PacketFlushMixin {
 

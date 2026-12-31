@@ -146,7 +146,6 @@ class TrackedEntityIndexTest {
         }
     }
 
-    // Workers search while a region or the main thread changes who sees what.
     @Test
     void findsWhatStaysWhileOthersMove() throws Exception {
         List<Thing> stay = new ArrayList<>();

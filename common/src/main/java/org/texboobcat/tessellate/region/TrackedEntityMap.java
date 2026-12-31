@@ -132,7 +132,7 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
     }
 
     private void forget(Object tracked) {
-        // Not while moved() is about to put it back.
+        // moved() could put it back in between.
         synchronized (this.index) {
             ((Tracked) tracked).tessellate$setTracked(false);
             this.index.remove(tracked);
@@ -226,7 +226,6 @@ public final class TrackedEntityMap extends ConcurrentInt2ObjectMap<Object> {
         return new SeenBy(tracked);
     }
 
-    /** Whether a set of viewers can be asked without changing it. See {@link EntityTracking}. */
     static boolean takesNotes(Set<ServerPlayerConnection> seenBy) {
         return seenBy instanceof SeenBy;
     }

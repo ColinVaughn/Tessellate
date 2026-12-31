@@ -366,9 +366,8 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
             tick.pos(), triggerTick, tick.priority(), tick.subTickOrder());
     }
 
-    // Split up here and not where the level calls this, so that what other mods do around that call
-    // still happens once, on the main thread. Each region has its own maxAllowedTicks budget, so a
-    // region that uses up the cap cannot starve the others.
+    // Split up here and not at the level's call, so that what other mods do around it still happens
+    // once. Each region has its own budget, so one that uses it up cannot starve the others.
     @Override
     public void tick(long gameTime, int maxAllowedTicks, BiConsumer<BlockPos, T> ticker) {
         boolean wholeLevel = Config.scopedScheduledTicks && !RegionWorkers.isWorkerThread()
@@ -382,7 +381,7 @@ public final class RegionalLevelTicks<T> extends LevelTicks<T> {
         }
     }
 
-    // Returns false if the region had to stop before all of them had run.
+    // Returns false if the region had to stop early.
     private boolean tickActive(long gameTime, int budget, BiConsumer<BlockPos, T> ticker) {
         PhaseStats.measure(PhaseStats.Phase.SCHEDULED_TICKS,
             () -> PhaseStats.measure(this.phase, () -> tickChild(gameTime, budget, ticker)));

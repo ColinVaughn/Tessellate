@@ -47,7 +47,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
-/** What must stay as in vanilla while workers track entities. */
 public final class ParallelTrackingGameTestCases {
 
     private static final int FAR = 480;
@@ -63,7 +62,6 @@ public final class ParallelTrackingGameTestCases {
     private record Sent(Packet<?> packet, Thread thread) {
     }
 
-    /** Keeps what the server sends to a player, and which thread sends it. */
     private static final class Client extends ChannelOutboundHandlerAdapter {
         private final Queue<Sent> sent = new ConcurrentLinkedQueue<>();
         private final Map<Integer, VecDeltaCodec> known = new HashMap<>();
@@ -89,7 +87,6 @@ public final class ParallelTrackingGameTestCases {
                 sent.thread() == level.getServer().getRunningThread());
         }
 
-        // Follows entities as the game's client does.
         private void replay(ServerLevel level) {
             Sent next;
             while ((next = this.sent.poll()) != null) {
@@ -163,7 +160,6 @@ public final class ParallelTrackingGameTestCases {
         players.forEach(level.getServer().getPlayerList()::remove);
     }
 
-    // Everything moves and changes all the time, and players come and go.
     public static void clientsKeepUp(GameTestHelper helper, Join join) {
         ServerLevel level = helper.getLevel();
         BlockPos here = helper.absolutePos(BlockPos.ZERO).above(2);
@@ -358,7 +354,7 @@ public final class ParallelTrackingGameTestCases {
             .thenSucceed();
     }
 
-    // Vanilla logs what fails while it handles a player's move. It must not end the server.
+    // Vanilla only logs this, too.
     public static void aBrokenEntityHidesNothingElse(GameTestHelper helper, Join join) {
         ServerLevel level = helper.getLevel();
         BlockPos here = helper.absolutePos(BlockPos.ZERO).above(2);

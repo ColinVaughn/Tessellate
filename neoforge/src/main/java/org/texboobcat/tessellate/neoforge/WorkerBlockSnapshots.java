@@ -42,7 +42,7 @@ public final class WorkerBlockSnapshots {
         return RegionWorkers.isWorkerThread() ? OWN.get().captured : levelCaptured;
     }
 
-    /** False off a worker, where the level's own field is to be set. */
+    /** Returns false if the caller has to set the level's own field. */
     public static boolean setCapturing(boolean capturing) {
         if (!RegionWorkers.isWorkerThread()) {
             return false;
@@ -51,7 +51,7 @@ public final class WorkerBlockSnapshots {
         return true;
     }
 
-    /** As {@link #setCapturing}. */
+    /** Returns false if the caller has to set the level's own field. */
     public static boolean setRestoring(boolean restoring) {
         if (!RegionWorkers.isWorkerThread()) {
             return false;
