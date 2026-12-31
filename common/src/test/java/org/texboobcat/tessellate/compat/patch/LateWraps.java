@@ -10,6 +10,7 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ public final class LateWraps {
 
     /** {@code created} is the {@code new} of a constructor call, otherwise null. */
     private record Pick(MethodNode method, AbstractInsnNode insn, AbstractInsnNode created,
-                        String types) {
+                        String types, boolean redirected) {
     }
 
     private LateWraps(ClassNode node) {
@@ -47,10 +48,12 @@ public final class LateWraps {
                     // this(..) and super(..).
                     if (!created.isEmpty() && ((TypeInsnNode) created.peek()).desc
                         .equals(((MethodInsnNode) insn).owner)) {
-                        wraps.picks.add(new Pick(method, insn, created.pop(), types(insn)));
+                        wraps.picks.add(new Pick(method, insn, created.pop(), types(insn),
+                            false));
                     }
                 } else if (types(insn) != null) {
-                    wraps.picks.add(new Pick(method, insn, null, types(insn)));
+                    wraps.picks.add(new Pick(method, insn, null, types(insn),
+                        isRedirected(node, insn)));
                 }
             }
         }
@@ -88,6 +91,10 @@ public final class LateWraps {
     }
 
     private void wrap(Pick pick, String name) {
+        if (pick.redirected) {
+            this.wrapRedirected(pick, name);
+            return;
+        }
         Type result = Type.getReturnType(pick.types);
         MethodNode handler = new MethodNode(
             Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, name, pick.types,
@@ -119,6 +126,52 @@ public final class LateWraps {
         pick.method.maxStack += 2;
         pick.method.instructions.insertBefore(pick.insn, code);
         pick.method.instructions.remove(pick.insn);
+    }
+
+    // As MixinExtras does: the redirect's receiver is left out only if the call is not static.
+    private void wrapRedirected(Pick pick, String name) {
+        boolean dropsReceiver = pick.insn.getOpcode() != Opcodes.INVOKESTATIC;
+        Type[] current = Type.getArgumentTypes(((MethodInsnNode) pick.insn).desc);
+        Type[] picked = Type.getArgumentTypes(pick.types);
+        Type[] original = Arrays.copyOfRange(picked, 1, picked.length);
+        Type result = Type.getReturnType(pick.types);
+        String desc = Type.getMethodDescriptor(result, original);
+        MethodNode handler = new MethodNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC, name,
+            desc, null, null);
+        handler.visitVarInsn(Opcodes.ALOAD, 0);
+        int local = 1;
+        for (Type argument : original) {
+            handler.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
+            local += argument.getSize();
+        }
+        handler.instructions.add(pick.insn.clone(null));
+        handler.visitInsn(result.getOpcode(Opcodes.IRETURN));
+        handler.visitMaxs(local + 2, local);
+        this.node.methods.add(handler);
+
+        InsnList code = new InsnList();
+        int[] locals = new int[current.length];
+        for (int i = current.length - 1; i >= 0; i--) {
+            locals[i] = pick.method.maxLocals;
+            pick.method.maxLocals += current[i].getSize();
+            code.add(new VarInsnNode(current[i].getOpcode(Opcodes.ISTORE), locals[i]));
+        }
+        if (dropsReceiver) {
+            code.add(new InsnNode(Opcodes.POP));
+        }
+        code.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        for (int i = 0; i < original.length; i++) {
+            code.add(new VarInsnNode(current[i].getOpcode(Opcodes.ILOAD), locals[i]));
+        }
+        code.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, this.node.name, name, desc,
+            (this.node.access & Opcodes.ACC_INTERFACE) != 0));
+        pick.method.instructions.insertBefore(pick.insn, code);
+        pick.method.instructions.remove(pick.insn);
+    }
+
+    private static boolean isRedirected(ClassNode node, AbstractInsnNode insn) {
+        return insn instanceof MethodInsnNode call && call.getOpcode() != Opcodes.INVOKESTATIC
+            && call.owner.equals(node.name) && call.name.startsWith("redirect$");
     }
 
     private static boolean isConstructor(AbstractInsnNode insn) {

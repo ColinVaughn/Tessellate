@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.4] - 2026-12-31
+
+### Fixes
+- NeoForge: fixed a crash (`VerifyError` in `KineticNetwork.calculateCapacity`) with Create Aeronautics and
+  another mod that changes the same Create code.
+
 ## [1.4.3] - 2026-12-30
 
 ### Fixes
