@@ -207,7 +207,9 @@ hook ids that start with `<mod>.`, and every patch in its module's mod and versi
   if Mixin's class hierarchy confirms it. If it cannot, the patch fails.
   The call is edited in place, through a synthetic `tessellate$redirect$<hook>` bridge when the
   receiver is widened, so another mod's `@WrapOperation` on the same call still applies, around
-  the hook.
+  the hook. A call to an instance method of the patched class goes through a bridge that is one too:
+  it can be to the handler of another mod's `@Redirect`, and MixinExtras crashes the game if such a
+  call turns static under a `@WrapOperation`.
 - `PatchOp.redirectModCalls` does the same for the target mod's own methods, which a symbol class
   cannot call. Pass a `CallKind`: `VIRTUAL` (the default), `INTERFACE` or `STATIC`. The method's
   descriptor is taken from the hook's, without the receiver for an instance call, so the mod's own

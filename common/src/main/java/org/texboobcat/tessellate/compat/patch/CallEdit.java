@@ -19,6 +19,9 @@ import java.util.List;
  * instructions it picked before them. So a patch must never remove or replace an instruction, or
  * change the types it takes and leaves: the game would crash. Drop an unwanted result with a
  * {@code pop} after it instead.
+ *
+ * A call to an instance method of the class itself stays one, as it can be to another mod's
+ * {@code @Redirect} handler, whose receiver MixinExtras drops unless the call is static.
  */
 public final class CallEdit {
 
@@ -30,7 +33,11 @@ public final class CallEdit {
      * the call's, a synthetic method in {@code node} with the call's own types goes between.
      */
     public static void retarget(ClassNode node, MethodInsnNode call, MemberRef hook) {
-        MemberRef target = exact(node, MemberRef.of(call), hook);
+        MemberRef original = MemberRef.of(call);
+        MemberRef target = !original.isStatic() && original.owner().equals(node.name)
+            ? new MemberRef(original.opcode(), node.name,
+                bridgeTo(node, original.desc(), hook, false), original.desc(), original.itf())
+            : exact(node, original, hook);
         call.setOpcode(target.opcode());
         call.owner = target.owner();
         call.name = target.name();
@@ -48,21 +55,25 @@ public final class CallEdit {
         if (desc.equals(hook.desc())) {
             return hook;
         }
+        return new MemberRef(Opcodes.INVOKESTATIC, node.name, bridgeTo(node, desc, hook, true),
+            desc, (node.access & Opcodes.ACC_INTERFACE) != 0);
+    }
+
+    private static String bridgeTo(ClassNode node, String desc, MemberRef hook,
+                                   boolean isStatic) {
         String base = "tessellate$redirect$" + hook.name();
         String name = base;
         for (int i = 2; ; i++) {
             MethodNode existing = method(node, name, desc);
             if (existing == null) {
-                node.methods.add(bridge(name, desc, hook));
-                break;
+                node.methods.add(bridge(name, desc, hook, isStatic));
+                return name;
             }
             if (calls(existing, hook)) {
-                break;
+                return name;
             }
             name = base + "$" + i;
         }
-        return new MemberRef(Opcodes.INVOKESTATIC, node.name, name, desc,
-            (node.access & Opcodes.ACC_INTERFACE) != 0);
     }
 
     private static MethodNode method(ClassNode node, String name, String desc) {
@@ -84,11 +95,13 @@ public final class CallEdit {
     }
 
     // Synthetic, so that method queries skip it.
-    private static MethodNode bridge(String name, String desc, MemberRef hook) {
-        MethodNode bridge = new MethodNode(
-            Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, name, desc, null,
-            null);
+    private static MethodNode bridge(String name, String desc, MemberRef hook, boolean isStatic) {
+        MethodNode bridge = new MethodNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC
+            | (isStatic ? Opcodes.ACC_STATIC : 0), name, desc, null, null);
         int local = 0;
+        if (!isStatic) {
+            bridge.visitVarInsn(Opcodes.ALOAD, local++);
+        }
         for (Type argument : Type.getArgumentTypes(desc)) {
             bridge.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
             local += argument.getSize();

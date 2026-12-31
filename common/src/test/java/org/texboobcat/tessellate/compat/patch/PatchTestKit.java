@@ -548,7 +548,8 @@ public final class PatchTestKit {
             }
             List<MethodInsnNode> calls = calls(method);
             assertEquals(1, calls.size(), key(method) + " calls");
-            assertEquals(Type.getArgumentTypes(method.desc).length + 2,
+            int receiver = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
+            assertEquals(Type.getArgumentTypes(method.desc).length + receiver + 2,
                 Arrays.stream(method.instructions.toArray())
                     .filter(insn -> insn.getOpcode() >= 0).count(), key(method) + " instructions");
             hooks.put(key(method), calls.get(0));
