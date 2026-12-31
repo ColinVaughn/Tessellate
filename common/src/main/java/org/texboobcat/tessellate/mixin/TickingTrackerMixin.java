@@ -1,5 +1,6 @@
 package org.texboobcat.tessellate.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReceiver;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
@@ -12,19 +13,17 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.region.RegionWorkers;
-import org.texboobcat.tessellate.region.TickingLevels;
 
-// See TickingLevels. setLevel, the only writer of chunks, is reached only through runAllUpdates
+// Workers check ticking range constantly, and in async mode they can do so while the main thread's
+// distance-manager update rehashes the level map, so they read a copy published after each update
+// instead. setLevel, the only writer of chunks, is reached only through runAllUpdates
 // on the main thread, so republishing after it keeps workers on a complete, current copy.
 @Mixin(TickingTracker.class)
-public abstract class TickingTrackerMixin implements TickingLevels {
+public abstract class TickingTrackerMixin {
 
     @Shadow
     @Final
     protected Long2ByteMap chunks;
-
-    @Shadow
-    protected abstract int getLevel(long chunkPos);
 
     // Null outside async mode: barrier ticks never overlap a distance-manager update, so workers
     // may read the live map and no copy is made.
@@ -47,12 +46,10 @@ public abstract class TickingTrackerMixin implements TickingLevels {
         return remaining;
     }
 
-    @Override
-    public int tessellate$tickingLevel(long chunkPos) {
+    @ModifyReceiver(method = "getLevel(J)I", at = @At(value = "INVOKE",
+        target = "Lit/unimi/dsi/fastutil/longs/Long2ByteMap;get(J)B", remap = false))
+    private Long2ByteMap tessellate$readPublished(Long2ByteMap live, long chunkPos) {
         Long2ByteOpenHashMap published = this.tessellate$published;
-        if (published != null && RegionWorkers.isWorkerThread()) {
-            return published.get(chunkPos);
-        }
-        return this.getLevel(chunkPos);
+        return published != null && RegionWorkers.isWorkerThread() ? published : live;
     }
 }

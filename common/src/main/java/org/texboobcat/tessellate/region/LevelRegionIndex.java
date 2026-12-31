@@ -311,11 +311,19 @@ public final class LevelRegionIndex implements RegionizerListener {
             && RegionWorkers.isRunning();
     }
 
-    // Both return whether they got to the end of their queue.
-    public void captureScheduledDrain(IntPredicate body, int fullBudget) {
-        this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
+    /**
+     * Runs {@code body} for each region and for the chunks without one, now or on the workers later
+     * in this tick. It takes a budget, and returns false if the region had to stop early.
+     */
+    public void tickScheduled(IntPredicate body, int fullBudget) {
+        if (usesFullRegionTick()) {
+            this.scheduledDrains.add(new RegionTickWork.ScheduledDrain(body, fullBudget));
+        } else {
+            runPerRegionThenUnbound(body::test, fullBudget);
+        }
     }
 
+    // The body returns whether it got to the end of its queue.
     public void captureBlockEventDrain(BooleanSupplier body) {
         this.blockEventDrain = body;
     }

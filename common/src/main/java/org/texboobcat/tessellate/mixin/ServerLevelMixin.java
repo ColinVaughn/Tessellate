@@ -41,6 +41,7 @@ import org.texboobcat.tessellate.region.PhaseStats;
 import org.texboobcat.tessellate.region.RegionTracker;
 import org.texboobcat.tessellate.region.RegionTurn;
 import org.texboobcat.tessellate.region.RegionWorkers;
+import org.texboobcat.tessellate.region.RegionalEntityPass;
 import org.texboobcat.tessellate.region.RegionalBlockEvents;
 import org.texboobcat.tessellate.region.RegionalLevelTicks;
 
@@ -111,10 +112,12 @@ public abstract class ServerLevelMixin {
             ServerLevel self = (ServerLevel) (Object) this;
             this.blockTicks = new RegionalLevelTicks<>(
                 this::isPositionTickingWithEntitiesLoaded,
-                self::getProfiler);
+                self::getProfiler, () -> RegionTracker.index(self),
+                PhaseStats.Phase.SCHEDULED_BLOCK_TICKS);
             this.fluidTicks = new RegionalLevelTicks<>(
                 this::isPositionTickingWithEntitiesLoaded,
-                self::getProfiler);
+                self::getProfiler, () -> RegionTracker.index(self),
+                PhaseStats.Phase.SCHEDULED_FLUID_TICKS);
         }
     }
 
@@ -244,9 +247,8 @@ public abstract class ServerLevelMixin {
         }
     }
 
-    // One handler covers block and fluid ticks, as it gets the LevelTicks instance. Each region
-    // has its own maxAllowedTicks budget, so a region that uses up the cap cannot starve the
-    // others.
+    // RegionalLevelTicks splits itself up. This is for vanilla's, when the level was made with
+    // regions off, and for another mod's.
     @SuppressWarnings({"rawtypes", "unchecked"})
     @WrapOperation(
         method = "tick",
@@ -255,6 +257,10 @@ public abstract class ServerLevelMixin {
             target = "Lnet/minecraft/world/ticks/LevelTicks;tick(JILjava/util/function/BiConsumer;)V"))
     private void tessellate$tickScheduledByRegion(LevelTicks ticks, long gameTime, int maxAllowedTicks,
                                                BiConsumer ticker, Operation<Void> original) {
+        if (ticks instanceof RegionalLevelTicks) {
+            original.call(ticks, gameTime, maxAllowedTicks, ticker);
+            return;
+        }
         LevelRegionIndex index = Config.scopedScheduledTicks
             ? RegionTracker.index((ServerLevel) (Object) this)
             : null;
@@ -262,21 +268,15 @@ public abstract class ServerLevelMixin {
             tessellate$measureScheduled(ticks, gameTime, maxAllowedTicks, ticker, original);
             return;
         }
-        if (index.usesFullRegionTick()) {
-            index.captureScheduledDrain(
-                budget -> tessellate$measureScheduled(ticks, gameTime, budget, ticker, original),
-                maxAllowedTicks);
-            return;
-        }
-        index.runPerRegionThenUnbound(
-            budget -> tessellate$measureScheduled(ticks, gameTime, budget, ticker, original),
-            maxAllowedTicks);
+        index.tickScheduled(budget -> {
+            tessellate$measureScheduled(ticks, gameTime, budget, ticker, original);
+            return true;
+        }, maxAllowedTicks);
     }
 
-    // Returns false if the region had to stop before all of them had run.
     @Unique
     @SuppressWarnings("rawtypes")
-    private boolean tessellate$measureScheduled(LevelTicks ticks, long gameTime, int budget,
+    private void tessellate$measureScheduled(LevelTicks ticks, long gameTime, int budget,
                                              BiConsumer ticker, Operation<Void> original) {
         PhaseStats.Phase domain = ticks == this.blockTicks
             ? PhaseStats.Phase.SCHEDULED_BLOCK_TICKS
@@ -284,7 +284,6 @@ public abstract class ServerLevelMixin {
         PhaseStats.measure(PhaseStats.Phase.SCHEDULED_TICKS,
             () -> PhaseStats.measure(domain,
                 () -> original.call(ticks, gameTime, budget, ticker)));
-        return !(ticks instanceof RegionalLevelTicks regional) || regional.finishedTick();
     }
 
     @WrapMethod(method = "runBlockEvents")
@@ -368,7 +367,8 @@ public abstract class ServerLevelMixin {
         if (Config.regionsEnabled && Config.scopedEntityTicking) {
             LevelRegionIndex index = RegionTracker.index((ServerLevel) (Object) this);
             if (index != null) {
-                index.tickEntitiesByRegion(consumer);
+                ((RegionalEntityPass) tickList).tessellate$tickByRegion(index,
+                    () -> original.call(tickList, consumer));
                 return;
             }
         }
