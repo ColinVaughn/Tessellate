@@ -28,7 +28,7 @@ public final class LateWraps {
 
     /** {@code created} is the {@code new} of a constructor call, otherwise null. */
     private record Pick(MethodNode method, AbstractInsnNode insn, AbstractInsnNode created,
-                        String types) {
+                        String types, boolean ownInstance) {
     }
 
     private LateWraps(ClassNode node) {
@@ -47,10 +47,12 @@ public final class LateWraps {
                     // this(..) and super(..).
                     if (!created.isEmpty() && ((TypeInsnNode) created.peek()).desc
                         .equals(((MethodInsnNode) insn).owner)) {
-                        wraps.picks.add(new Pick(method, insn, created.pop(), types(insn)));
+                        wraps.picks.add(new Pick(method, insn, created.pop(), types(insn), false));
                     }
                 } else if (types(insn) != null) {
-                    wraps.picks.add(new Pick(method, insn, null, types(insn)));
+                    boolean ownInstance = insn instanceof MethodInsnNode call
+                        && call.getOpcode() != Opcodes.INVOKESTATIC && call.owner.equals(node.name);
+                    wraps.picks.add(new Pick(method, insn, null, types(insn), ownInstance));
                 }
             }
         }
@@ -66,6 +68,9 @@ public final class LateWraps {
             }
             if (!pick.types.equals(types(pick.insn))) {
                 return "an instruction has the types " + types(pick.insn) + ":" + where;
+            }
+            if (pick.ownInstance && pick.insn.getOpcode() == Opcodes.INVOKESTATIC) {
+                return "an instance call on " + this.node.name + " became static:" + where;
             }
         }
         return null;
