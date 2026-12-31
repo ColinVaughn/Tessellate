@@ -197,6 +197,13 @@ public final class RegionalChunkGameTests {
     }
 
     @GameTest(template = "bastion/blocks/air", timeoutTicks = 200,
+        batch = "tracking_aBrokenEntityHidesNothingElse")
+    public static void aBrokenEntityHidesNothingElse(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.aBrokenEntityHidesNothingElse(helper,
+            RegionalChunkGameTests::makeNegotiatedMockPlayer);
+    }
+
+    @GameTest(template = "bastion/blocks/air", timeoutTicks = 200,
         batch = "tracking_itCanBeTurnedOff")
     public static void itCanBeTurnedOff(GameTestHelper helper) {
         ParallelTrackingGameTestCases.itCanBeTurnedOff(helper,

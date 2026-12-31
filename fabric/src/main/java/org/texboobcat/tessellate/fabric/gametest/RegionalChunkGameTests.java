@@ -153,6 +153,13 @@ public final class RegionalChunkGameTests {
     }
 
     @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200,
+        batch = "tracking_aBrokenEntityHidesNothingElse")
+    public void aBrokenEntityHidesNothingElse(GameTestHelper helper) {
+        ParallelTrackingGameTestCases.aBrokenEntityHidesNothingElse(helper,
+            RegionalChunkGameTests::makeMockPlayer);
+    }
+
+    @GameTest(template = FabricGameTest.EMPTY_STRUCTURE, timeoutTicks = 200,
         batch = "tracking_itCanBeTurnedOff")
     public void itCanBeTurnedOff(GameTestHelper helper) {
         ParallelTrackingGameTestCases.itCanBeTurnedOff(helper,

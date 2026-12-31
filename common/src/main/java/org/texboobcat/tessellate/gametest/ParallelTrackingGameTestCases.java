@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundMapItemDataPacket;
@@ -18,6 +19,7 @@ import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.network.protocol.game.VecDeltaCodec;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -354,6 +356,34 @@ public final class ParallelTrackingGameTestCases {
                 leave(level, List.of(player));
             })
             .thenSucceed();
+    }
+
+    // Vanilla logs what fails while it handles a player's move. It must not end the server.
+    public static void aBrokenEntityHidesNothingElse(GameTestHelper helper, Join join) {
+        ServerLevel level = helper.getLevel();
+        BlockPos here = helper.absolutePos(BlockPos.ZERO).above(2);
+        boolean[] failed = new boolean[1];
+        ArmorStand broken = new ArmorStand(level, here.getX() + 0.5, here.getY(), here.getZ() + 0.5) {
+            @Override
+            public Packet<ClientGamePacketListener> getAddEntityPacket(ServerEntity sender) {
+                failed[0] = true;
+                throw new IllegalStateException("cannot be sent, as this test wants");
+            }
+        };
+        broken.setNoGravity(true);
+        ServerPlayer player = join.join(level, "test-broken-player", new Client());
+        EntityTrackingGameTestCases.go(level, player, here.offset(FAR, 0, 0));
+        level.addFreshEntity(broken);
+        List<ArmorStand> crowd = crowd(level, here);
+        helper.succeedWhen(() -> {
+            EntityTrackingGameTestCases.go(level, player, here);
+            helper.assertTrue(failed[0], "the entity was not sent");
+            crowd.forEach(stand -> helper.assertTrue(
+                EntityTrackingGameTestCases.sees(level, player, stand), "not seen"));
+            leave(level, List.of(player));
+            crowd.forEach(Entity::discard);
+            broken.discard();
+        });
     }
 
     public static void itCanBeTurnedOff(GameTestHelper helper, Join join) {

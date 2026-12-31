@@ -1,6 +1,7 @@
 package org.texboobcat.tessellate.region;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.objects.ObjectCollection;
@@ -11,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.projectile.ThrownTrident;
+import org.slf4j.Logger;
 import org.texboobcat.tessellate.Config;
 import org.texboobcat.tessellate.mixin.accessor.ServerEntityAccessor;
 
@@ -33,6 +35,8 @@ import java.util.function.Consumer;
  * </ol>
  */
 public final class EntityTracking {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     /** Entities that a worker takes at least. Fewer are done before another one wakes up. */
     public static final int SMALLEST_PART = 64;
@@ -171,7 +175,13 @@ public final class EntityTracking {
     // A mod that was told about another pair may have removed either.
     private void update(Pair pair) {
         if (pair.tracked().tessellate$isTracked() && isTrackedHere(pair.player())) {
-            pair.tracked().tessellate$updatePlayer(pair.player());
+            try {
+                pair.tracked().tessellate$updatePlayer(pair.player());
+            } catch (RuntimeException failure) {
+                // As vanilla does, which looks while it handles the packet of the move.
+                LOGGER.error("tessellate: could not update whether {} sees {}, suppressing error",
+                    pair.player(), pair.tracked().tessellate$entity(), failure);
+            }
         }
     }
 
